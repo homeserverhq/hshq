@@ -5772,6 +5772,9 @@ function prepSvcsHostedVPN()
   echo "Updating Portainer and Jitsi..."
   updateSvcsIPChanges
   set +e
+  if ! [ -z "$RELAYSERVER_WG_SV_IP" ]; then
+    docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 1 --value='${RELAYSERVER_WG_SV_IP}/32'
+  fi
   echo "Updating IP tables..."
   checkUpdateAllIPTables prepSvcsHostedVPN
 }
@@ -24899,6 +24902,16 @@ EOFFP
     endscript
 }
 EOFSC
+  docker ps | grep -q nextcloud-app > /dev/null 2>&1
+  if [ $? -eq 0 ] && [ -z "$NEXTCLOUD_ADMIN_APP_PASSWORD" ]; then
+    NEXTCLOUD_ADMIN_APP_PASSWORD=$(docker exec -u www-data nextcloud-app sh -c "export NC_PASS=$NEXTCLOUD_ADMIN_PASSWORD && php occ user:auth-tokens:add --name="HSHQ" --password-from-env $NEXTCLOUD_ADMIN_USERNAME | tail -n 1")
+    updateConfigVar NEXTCLOUD_ADMIN_APP_PASSWORD "$NEXTCLOUD_ADMIN_APP_PASSWORD"
+  fi
+  docker exec -u www-data nextcloud-app php occ config:system:delete trusted_proxies
+  docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 0 --value='$DOCKER_NETWORK_RESERVED_RANGE'
+  if ! [ -z "$RELAYSERVER_WG_SV_IP" ]; then
+    docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 1 --value='${RELAYSERVER_WG_SV_IP}/32'
+  fi
 }
 
 function getNextHSVPNRoutingTable()
@@ -30908,7 +30921,8 @@ EOFAU
   newuser_mdcollab_api_key=$(addPrimaryUsermdCollab "$addPUUID" "${addPUFirstName} ${addPULastName}" $addPUEmailAddress)
   newuser_mealie_api_key=$(addPrimaryUserMealie "$addPUUID" "${addPUFirstName} ${addPULastName}" $addPUEmailAddress false)
   newuser_presenton_api_key=$(addPrimaryUserPresenton "$addPUUID" "$addPUPassword")
-  newuser_twenty_api_key=$(addPrimaryUserTwenty "$addPUUID" "$addPUEmailAddress" "$addPUPassword" "$addPUFirstName" "$addPULastName" "$newuser_mailu_app_password")
+  newuser_twenty_api_key=$(addPrimaryUserTwenty "$addPUUID" "$addPUEmailAddress" "$addPUPassword" "$addPUFirstName" "$addPULastName" "$newuser_mailu_app_password" "$newuser_nextcloud_app_password")
+  provisionUserCalDiy "$addPUUID" "$addPUEmailAddress" "$addPUPassword" "${addPUFirstName} ${addPULastName}" false "$addPUUID" "$newuser_nextcloud_app_password"
   if ! [ "$addPUIsLDAPAdmin" = "true" ]; then
     newuser_ragflow_api_key=$(addPrimaryUserRAGFlow "$addPUEmailAddress" "$addPUFirstName $addPULastName" "$addPUPassword")
   fi
@@ -31053,7 +31067,8 @@ function addPrimaryUserNextcloud()
     return
   fi
   docker exec -u www-data nextcloud-app php occ mail:account:create "$addUserNext_uid" "$addUserNext_proper" "$addUserNext_email" "mailu-front" 993 ssl "$addUserNext_email" "$addUserNext_emailpw" "mailu-front" 465 ssl "$addUserNext_email" "$addUserNext_emailpw" > /dev/null 2>&1
-  newuser_nextcloud_app_password=$(docker exec -u www-data nextcloud-app sh -c "export NC_PASS=$addUserNext_password && php occ user:auth-tokens:add --password-from-env $addUserNext_uid | tail -n 1")
+  docker exec -u www-data nextcloud-app php occ mail:repair:tags > /dev/null 2>&1
+  newuser_nextcloud_app_password=$(docker exec -u www-data nextcloud-app sh -c "export NC_PASS=$addUserNext_password && php occ user:auth-tokens:add --name="HSHQ" --password-from-env $addUserNext_uid | tail -n 1")
 }
 
 function addPrimaryUserPaperless()
@@ -31133,7 +31148,7 @@ function addPrimaryUserAutoKB()
   akbRes="$(docker exec autokb-web curl -sS -X POST \
     -H "Authorization: Bearer $AUTOKB_API_KEY" \
     -H "Content-Type: application/json" \
-    --data "{\"name\":\"${formal_name}-Paperless-Source\",\"cron\":\"*/15 * * * * \",\"config\":{\"document_filter\":\"storage_path__id=$paperless_storage_id&owner__id=$paperless_user_id&tags__id__in=$PAPERLESS_KNOWLEDGEBASE_TAG_ID\",\"paperless_url\":\"http://paperless-app:8000\",\"paperless_token\":\"$PAPERLESS_API_TOKEN\",\"docling_url\":\"http://docling-app:5001\",\"docling_api_key\":\"$DOCLING_API_KEY\",\"chunking_enabled\":false,\"processing_mode\":\"Paperless Content\"}}" \
+    --data "{\"name\":\"${formal_name}-Paperless-Source\",\"cron\":\"*/15 * * * * \",\"config\":{\"document_filter\":\"storage_path__id=$paperless_storage_id&owner__id=$paperless_user_id&tags__id__in=$PAPERLESS_KNOWLEDGEBASE_TAG_ID\",\"paperless_url\":\"http://paperless-app:8000\",\"paperless_token\":\"$PAPERLESS_API_TOKEN\",\"docling_url\":\"http://docling-app:5001\",\"docling_api_key\":\"$DOCLING_API_KEY\",\"chunking_enabled\":false,\"processing_mode\":\"Raw PDF\"}}" \
     -w $'\n%{http_code}' \
     "http://autokb-web:80/api/subscriptions/ePaperlessDoclingPlugin")"
   akbCode="${akbRes##*$'\n'}"
@@ -31516,6 +31531,7 @@ function addPrimaryUserTwenty()
   local user_first_name="$4"
   local user_last_name="$5"
   local user_emailpw="$6"
+  local user_nc_app_pw="$7"
   local admin_email="$TWENTY_ADMIN_EMAIL_ADDRESS"
   local admin_password="$TWENTY_ADMIN_PASSWORD"
   local origin="https://$SUB_TWENTY.$HOMESERVER_DOMAIN"
@@ -31546,7 +31562,7 @@ function addPrimaryUserTwenty()
     caldav_host="https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN/remote.php/dav"
     caldav_port="443"
     caldav_user="$user_uid"
-    caldav_pass="$user_password"
+    caldav_pass="$user_nc_app_pw"
     caldav_sec="SSL_TLS"
   fi
   local expires_at
@@ -32443,6 +32459,8 @@ function loadPinnedDockerImages()
   IMG_MDCOLLAB_MCP=ghcr.io/homeserverhq/mdcollab-mcp:v3.0
   IMG_HALOSPEAK_APP=hshq/halospeak:v3.0
   IMG_SECRETSANTA_APP=hshq/secretsanta:v1
+  IMG_CALDIY_APP=ghcr.io/homeserverhq/cal.diy-app:v6.2.0.1
+  IMG_CALDIY_API=ghcr.io/homeserverhq/cal.diy-api:v6.2.0.1
 #ADD_NEW_IMAGES_HERE
 }
 
@@ -32820,6 +32838,8 @@ function getScriptStackVersion()
       echo "v1" ;;
     secretsanta)
       echo "v1" ;;
+    caldiy)
+      echo "v1" ;;
 #ADD_NEW_SCRIPT_STACK_VERSION_HERE
   esac
 }
@@ -33171,6 +33191,8 @@ function pullDockerImages()
   buildOrPullImage $IMG_MDCOLLAB_MCP
   buildOrPullImage $IMG_HALOSPEAK_APP
   buildOrPullImage $IMG_SECRETSANTA_APP
+  buildOrPullImage $IMG_CALDIY_APP
+  buildOrPullImage $IMG_CALDIY_API
 #ADD_NEW_PULL_DOCKER_IMAGES_HERE
 }
 
@@ -33527,6 +33549,7 @@ NEXTCLOUD_HARP_SHARED_KEY=
 NEXTCLOUD_DATABASE_READONLYUSER=
 NEXTCLOUD_DATABASE_READONLYUSER_PASSWORD=
 NEXTCLOUD_TOKEN_ENCRYPTION_KEY=
+NEXTCLOUD_ADMIN_APP_PASSWORD=
 # Nextcloud (Service Details) END
 
 # Matrix (Service Details) BEGIN
@@ -35428,6 +35451,33 @@ SECRETSANTA_DATABASE_READONLYUSER_PASSWORD=
 SECRETSANTA_MAGIC_LINK_SECRET=
 SECRETSANTA_SESSION_SECRET=
 # SecretSanta (Service Details) END
+
+# CalDiy (Service Details) BEGIN
+CALDIY_INIT_ENV=true
+CALDIY_ADMIN_USERNAME=
+CALDIY_ADMIN_EMAIL_ADDRESS=
+CALDIY_ADMIN_PASSWORD=
+CALDIY_DATABASE_NAME=
+CALDIY_DATABASE_USER=
+CALDIY_DATABASE_USER_PASSWORD=
+CALDIY_DATABASE_READONLYUSER=
+CALDIY_DATABASE_READONLYUSER_PASSWORD=
+CALDIY_REDIS_PASSWORD=
+CALDIY_NEXTAUTH_SECRET=
+CALDIY_CALENDSO_ENCRYPTION_KEY=
+CALDIY_JWT_SECRET=
+CALDIY_CRON_API_KEY=
+CALDIY_CRON_SECRET=
+CALDIY_CALCOM_CREDENTIAL_SYNC_SECRET=
+CALDIY_CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY=
+CALDIY_CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY=
+CALDIY_CAL_VIDEO_RECORDING_TOKEN_SECRET=
+CALDIY_GOOGLE_WEBHOOK_TOKEN=
+CALDIY_MICROSOFT_WEBHOOK_TOKEN=
+CALDIY_VAPID_KEYS=
+CALDIY_NEXT_PUBLIC_VAPID_PUBLIC_KEY=
+CALDIY_VAPID_PRIVATE_KEY=
+# CalDiy (Service Details) END
 
 # Service Details END
 EOFCF
@@ -40624,6 +40674,86 @@ function initServicesCredentials()
     SECRETSANTA_SESSION_SECRET=$(pwgen -c -n 32 1)
     updateConfigVar SECRETSANTA_SESSION_SECRET $SECRETSANTA_SESSION_SECRET
   fi
+  if [ -z "$CALDIY_ADMIN_USERNAME" ]; then
+    CALDIY_ADMIN_USERNAME=$ADMIN_USERNAME_BASE"_caldiy"
+    updateConfigVar CALDIY_ADMIN_USERNAME $CALDIY_ADMIN_USERNAME
+  fi
+  if [ -z "$CALDIY_ADMIN_EMAIL_ADDRESS" ]; then
+    CALDIY_ADMIN_EMAIL_ADDRESS=$CALDIY_ADMIN_USERNAME@$HOMESERVER_DOMAIN
+    updateConfigVar CALDIY_ADMIN_EMAIL_ADDRESS $CALDIY_ADMIN_EMAIL_ADDRESS
+  fi
+  if [ -z "$CALDIY_ADMIN_PASSWORD" ]; then
+    CALDIY_ADMIN_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar CALDIY_ADMIN_PASSWORD $CALDIY_ADMIN_PASSWORD
+  fi
+  if [ -z "$CALDIY_DATABASE_NAME" ]; then
+    CALDIY_DATABASE_NAME=caldiydb
+    updateConfigVar CALDIY_DATABASE_NAME $CALDIY_DATABASE_NAME
+  fi
+  if [ -z "$CALDIY_DATABASE_USER" ]; then
+    CALDIY_DATABASE_USER=caldiy-user
+    updateConfigVar CALDIY_DATABASE_USER $CALDIY_DATABASE_USER
+  fi
+  if [ -z "$CALDIY_DATABASE_USER_PASSWORD" ]; then
+    CALDIY_DATABASE_USER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar CALDIY_DATABASE_USER_PASSWORD $CALDIY_DATABASE_USER_PASSWORD
+  fi
+  if [ -z "$CALDIY_DATABASE_READONLYUSER" ]; then
+    CALDIY_DATABASE_READONLYUSER=caldiy-readonly
+    updateConfigVar CALDIY_DATABASE_READONLYUSER $CALDIY_DATABASE_READONLYUSER
+  fi
+  if [ -z "$CALDIY_DATABASE_READONLYUSER_PASSWORD" ]; then
+    CALDIY_DATABASE_READONLYUSER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar CALDIY_DATABASE_READONLYUSER_PASSWORD $CALDIY_DATABASE_READONLYUSER_PASSWORD
+  fi
+  if [ -z "$CALDIY_REDIS_PASSWORD" ]; then
+    CALDIY_REDIS_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar CALDIY_REDIS_PASSWORD $CALDIY_REDIS_PASSWORD
+  fi
+  if [ -z "$CALDIY_NEXTAUTH_SECRET" ]; then
+    CALDIY_NEXTAUTH_SECRET=$(openssl rand -base64 32)
+    updateConfigVar CALDIY_NEXTAUTH_SECRET $CALDIY_NEXTAUTH_SECRET
+  fi
+  if [ -z "$CALDIY_CALENDSO_ENCRYPTION_KEY" ]; then
+    CALDIY_CALENDSO_ENCRYPTION_KEY=$(openssl rand -base64 24)
+    updateConfigVar CALDIY_CALENDSO_ENCRYPTION_KEY $CALDIY_CALENDSO_ENCRYPTION_KEY
+  fi
+  if [ -z "$CALDIY_JWT_SECRET" ]; then
+    CALDIY_JWT_SECRET=$(openssl rand -base64 32)
+    updateConfigVar CALDIY_JWT_SECRET $CALDIY_JWT_SECRET
+  fi
+  if [ -z "$CALDIY_CRON_API_KEY" ]; then
+    CALDIY_CRON_API_KEY=$((uuidgen 2>/dev/null || openssl rand -hex 16) | tr -d '\n-' | tr 'A-F' 'a-f')
+    updateConfigVar CALDIY_CRON_API_KEY $CALDIY_CRON_API_KEY
+  fi
+  if [ -z "$CALDIY_CRON_SECRET" ]; then
+    CALDIY_CRON_SECRET=$(openssl rand -base64 32)
+    updateConfigVar CALDIY_CRON_SECRET $CALDIY_CRON_SECRET
+  fi
+  if [ -z "$CALDIY_CALCOM_CREDENTIAL_SYNC_SECRET" ]; then
+    CALDIY_CALCOM_CREDENTIAL_SYNC_SECRET=$(openssl rand -base64 32)
+    updateConfigVar CALDIY_CALCOM_CREDENTIAL_SYNC_SECRET $CALDIY_CALCOM_CREDENTIAL_SYNC_SECRET
+  fi
+  if [ -z "$CALDIY_CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY" ]; then
+    CALDIY_CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY=$(openssl rand -base64 24)
+    updateConfigVar CALDIY_CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY $CALDIY_CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY
+  fi
+  if [ -z "$CALDIY_CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY" ]; then
+    CALDIY_CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY=$(openssl rand -base64 24)
+    updateConfigVar CALDIY_CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY $CALDIY_CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY
+  fi
+  if [ -z "$CALDIY_CAL_VIDEO_RECORDING_TOKEN_SECRET" ]; then
+    CALDIY_CAL_VIDEO_RECORDING_TOKEN_SECRET=$(openssl rand -base64 32)
+    updateConfigVar CALDIY_CAL_VIDEO_RECORDING_TOKEN_SECRET $CALDIY_CAL_VIDEO_RECORDING_TOKEN_SECRET
+  fi
+  if [ -z "$CALDIY_GOOGLE_WEBHOOK_TOKEN" ]; then
+    CALDIY_GOOGLE_WEBHOOK_TOKEN=$(openssl rand -hex 32)
+    updateConfigVar CALDIY_GOOGLE_WEBHOOK_TOKEN $CALDIY_GOOGLE_WEBHOOK_TOKEN
+  fi
+  if [ -z "$CALDIY_MICROSOFT_WEBHOOK_TOKEN" ]; then
+    CALDIY_MICROSOFT_WEBHOOK_TOKEN=$(openssl rand -hex 32)
+    updateConfigVar CALDIY_MICROSOFT_WEBHOOK_TOKEN $CALDIY_MICROSOFT_WEBHOOK_TOKEN
+  fi
 #ADD_NEW_SVC_CREDENTIALS_HERE
   # RelayServer credentials
   if [ -z "$CLIENTDNS_USER1_ADMIN_USERNAME" ]; then
@@ -40777,6 +40907,9 @@ function checkCreateNonbackupDirByStack()
       ;;
     "ragflow")
       mkdir -p $HSHQ_NONBACKUP_DIR/ragflow/kvrocks
+      ;;
+    "caldiy")
+      mkdir -p $HSHQ_NONBACKUP_DIR/caldiy/redis
       ;;
 #ADD_NEW_NONBACKUP_DIRS_HERE
     *)
@@ -41085,6 +41218,7 @@ function initServiceVars()
   checkAddSvc "SVCD_HALOSPEAK_APP=halospeak,halospeak,primary,user,HaloSpeak,halospeak,hshq"
   checkAddSvc "SVCD_HALOSPEAK_API=halospeak,halospeak-api,primary,user,HaloSpeak API,halospeak-api,hshq"
   checkAddSvc "SVCD_SECRETSANTA_APP=secretsanta,secretsanta,other,user,SecretSanta,secretsanta,hshq"
+  checkAddSvc "SVCD_CALDIY_APP=caldiy,caldiy,other,user,CalDiy,caldiy,hshq"
 #ADD_NEW_SVC_VARS_HERE
   set -e
 }
@@ -41461,6 +41595,8 @@ function installStackByName()
       installHaloSpeak $is_integrate ;;
     secretsanta)
       installSecretSanta $is_integrate ;;
+    caldiy)
+      installCalDiy $is_integrate ;;
 #ADD_NEW_INSTALL_STACK_HERE
   esac
   stack_install_retval=$?
@@ -41851,6 +41987,8 @@ function performUpdateStackByName()
       performUpdateHaloSpeak ;;
     secretsanta)
       performUpdateSecretSanta ;;
+    caldiy)
+      performUpdateCalDiy ;;
 #ADD_NEW_PERFORM_UPDATE_STACK_HERE
   esac
 }
@@ -41965,6 +42103,7 @@ function getAutheliaBlock()
   retval="${retval}        - $SUB_BASICMEMORY_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_COGNEE_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN\n"
+  retval="${retval}        - $SUB_CALDIY_APP.$HOMESERVER_DOMAIN\n"
 #ADD_NEW_AUTHELIA_BYPASS_HERE
   retval="${retval}# Authelia bypass END\n"
   retval="${retval}      policy: bypass\n"
@@ -42320,6 +42459,7 @@ function emailVaultwardenCredentials()
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_CROWDSEC_WEB}-Admin" https://$SUB_CROWDSEC_WEB.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $CROWDSEC_ADMIN_USERNAME $CROWDSEC_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_MDCOLLAB_APP}-Admin" https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $MDCOLLAB_ADMIN_USERNAME $MDCOLLAB_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_SECRETSANTA_APP}-Admin" https://$SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $SECRETSANTA_ADMIN_USERNAME $SECRETSANTA_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_CALDIY_APP}-Admin" https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $CALDIY_ADMIN_USERNAME $CALDIY_ADMIN_PASSWORD)"\n"
 #ADD_NEW_VW_CREDS_HERE
 
   # RelayServer
@@ -42537,6 +42677,7 @@ function emailFormattedCredentials()
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_CROWDSEC_WEB}-Admin" https://$SUB_CROWDSEC_WEB.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $CROWDSEC_ADMIN_USERNAME $CROWDSEC_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_MDCOLLAB_APP}-Admin" https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $MDCOLLAB_ADMIN_USERNAME $MDCOLLAB_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_SECRETSANTA_APP}-Admin" https://$SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $SECRETSANTA_ADMIN_USERNAME $SECRETSANTA_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_CALDIY_APP}-Admin" https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $CALDIY_ADMIN_USERNAME $CALDIY_ADMIN_PASSWORD)"\n"
 #ADD_NEW_FMT_CREDS_HERE
 
   # RelayServer
@@ -43289,6 +43430,9 @@ function getHeimdallOrderFromSub()
     "$SUB_SECRETSANTA_APP")
       order_num=212
       ;;
+    "$SUB_CALDIY_APP")
+      order_num=213
+      ;;
 #ADD_NEW_HEIMDALL_ORDER_HERE
     "$SUB_ADGUARD.$INT_DOMAIN_PREFIX")
       order_num=900
@@ -43339,18 +43483,18 @@ function initServiceDefaults()
 {
 #INIT_SERVICE_DEFAULTS_BEGIN
   HSHQ_REQUIRED_STACKS=adguard,authelia,duplicati,heimdall,mailu,openldap,portainer,syncthing,ofelia,uptimekuma
-  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak
+  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,caldiy
   DS_MEM_LOW=minimal
-  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta
-  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta
-  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta
-  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta
-  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta
-  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta
-  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta
-  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta
-  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta
-  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta
+  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
 #INIT_SERVICE_DEFAULTS_END
   if [ "$IS_HSHQ_DEV_TEST" = "true" ]; then
     HSHQ_OPTIONAL_STACKS=${HSHQ_OPTIONAL_STACKS},surfsense,ente,comfyui,perplexica,morphic,skyvern,openrag,openskills,sillytavern,suitecrm,secretsanta
@@ -45201,6 +45345,18 @@ function getScriptImageByContainerName()
     "secretsanta-app")
       container_image=$IMG_SECRETSANTA_APP
       ;;
+    "caldiy-db")
+      container_image=mirror.gcr.io/postgres:17.6
+      ;;
+    "caldiy-app")
+      container_image=$IMG_CALDIY_APP
+      ;;
+    "caldiy-api")
+      container_image=$IMG_CALDIY_API
+      ;;
+    "caldiy-redis")
+      container_image=mirror.gcr.io/valkey/valkey:alpine3.23
+      ;;
 #ADD_NEW_SCRIPT_IMG_BY_NAME_HERE
     *)
       ;;
@@ -45364,6 +45520,7 @@ function checkAddAllNewSvcs()
   checkAddServiceToConfig "mdCollab" "MDCOLLAB_INIT_ENV=false,MDCOLLAB_ADMIN_USERNAME=,MDCOLLAB_ADMIN_EMAIL_ADDRESS=,MDCOLLAB_ADMIN_PASSWORD=,MDCOLLAB_DATABASE_NAME=,MDCOLLAB_DATABASE_USER=,MDCOLLAB_DATABASE_USER_PASSWORD=,MDCOLLAB_DATABASE_READONLYUSER=,MDCOLLAB_DATABASE_READONLYUSER_PASSWORD=,MDCOLLAB_SESSION_SECRET=,MDCOLLAB_ADMIN_API_KEY=" $CONFIG_FILE false
   checkAddServiceToConfig "HaloSpeak" "HALOSPEAK_INIT_ENV=false,HALOSPEAK_API_KEY=" $CONFIG_FILE false
   checkAddServiceToConfig "SecretSanta" "SECRETSANTA_INIT_ENV=false,SECRETSANTA_ADMIN_USERNAME=,SECRETSANTA_ADMIN_EMAIL_ADDRESS=,SECRETSANTA_ADMIN_PASSWORD=,SECRETSANTA_DATABASE_NAME=,SECRETSANTA_DATABASE_USER=,SECRETSANTA_DATABASE_USER_PASSWORD=,SECRETSANTA_DATABASE_READONLYUSER=,SECRETSANTA_DATABASE_READONLYUSER_PASSWORD=,SECRETSANTA_MAGIC_LINK_SECRET=,SECRETSANTA_SESSION_SECRET=" $CONFIG_FILE false
+  checkAddServiceToConfig "CalDiy" "CALDIY_INIT_ENV=false,CALDIY_ADMIN_USERNAME=,CALDIY_ADMIN_EMAIL_ADDRESS=,CALDIY_ADMIN_PASSWORD=,CALDIY_DATABASE_NAME=,CALDIY_DATABASE_USER=,CALDIY_DATABASE_USER_PASSWORD=,CALDIY_DATABASE_READONLYUSER=,CALDIY_DATABASE_READONLYUSER_PASSWORD=,CALDIY_REDIS_PASSWORD=,CALDIY_NEXTAUTH_SECRET=,CALDIY_CALENDSO_ENCRYPTION_KEY=,CALDIY_JWT_SECRET=,CALDIY_CRON_API_KEY=,CALDIY_CRON_SECRET=,CALDIY_CALCOM_CREDENTIAL_SYNC_SECRET=,CALDIY_CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY=,CALDIY_CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY=,CALDIY_CAL_VIDEO_RECORDING_TOKEN_SECRET=,CALDIY_GOOGLE_WEBHOOK_TOKEN=,CALDIY_MICROSOFT_WEBHOOK_TOKEN=,CALDIY_VAPID_KEYS=,CALDIY_NEXT_PUBLIC_VAPID_PUBLIC_KEY=,CALDIY_VAPID_PRIVATE_KEY=" $CONFIG_FILE false
 #ADD_NEW_ADD_SVC_CONFIG_HERE
   checkAddVarsToServiceConfig "Mailu" "MAILU_API_TOKEN=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "PhotoPrism" "PHOTOPRISM_INIT_ENV=false" $CONFIG_FILE false
@@ -45401,7 +45558,7 @@ function checkAddAllNewSvcs()
   checkAddVarsToServiceConfig "Bar Assistant" "BARASSISTANT_API_KEY=,BARASSISTANT_MCP_API_KEY=" $CONFIG_FILE true
   checkAddVarsToServiceConfig "Dolibarr" "DOLIBARR_INSTANCE_UNIQUE_ID=,DOLIBARR_API_KEY=,DOLIBARR_MCP_API_KEY=,DOLIBARR_MCP_REDIS_PASSWORD=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "Dolibarr" "DOLIBARR_INSTANCE_UNIQUE_ID=,DOLIBARR_API_KEY=,DOLIBARR_MCP_API_KEY=,DOLIBARR_MCP_REDIS_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Nextcloud" "NEXTCLOUD_TOKEN_ENCRYPTION_KEY=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Nextcloud" "NEXTCLOUD_TOKEN_ENCRYPTION_KEY=,NEXTCLOUD_ADMIN_APP_PASSWORD=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "Immich" "IMMICH_API_KEY=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "Caddy" "CADDY_SNIPPET_SAFEHEADERCORSAUTOMATED=safe-header-cors-automated,CADDY_SNIPPET_BASEHEADER=base-header,CADDY_SNIPPET_DEFAULTCSP=default-csp,CADDY_SNIPPET_RELAXEDCSP=relaxed-csp,CADDY_SNIPPET_LOG_TRUE=log_true,CADDY_SNIPPET_LOG_FALSE=log_false,CADDY_SNIPPET_INTERNAL_GUARD=internal_guard,CROWDSEC_API_KEY=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "OpenProject" "OPENPROJECT_SECRET_KEY_BASE=" $CONFIG_FILE false
@@ -53547,6 +53704,7 @@ function installNextcloud()
   docker exec -u www-data nextcloud-app php occ config:app:set spreed turn_servers --value="[{\"schemes\":\"turn\",\"server\":\"$SUB_COTURN.$HOMESERVER_DOMAIN:$COTURN_PRIMARY_PORT\",\"secret\":\"$COTURN_STATIC_SECRET\",\"protocols\":\"udp,tcp\"}]" > /dev/null 2>&1
   docker exec -u www-data nextcloud-app php occ config:app:set spreed signaling_servers --value="{\"servers\":[{\"server\":\"https:\/\/$SUB_NCTALKHPB.$HOMESERVER_DOMAIN\/standalone-signaling\",\"verify\":true}],\"secret\":\"$NEXTCLOUD_TALKHPB_SIGNALING_SECRET\"}" > /dev/null 2>&1
   docker exec -u www-data nextcloud-app php occ config:app:set spreed recording_servers --value="{\"servers\":[{\"server\":\"https:\/\/$SUB_NCTALKRECORD.$HOMESERVER_DOMAIN\",\"verify\":true}],\"secret\":\"$NEXTCLOUD_TALKHPB_RECORDING_SECRET\"}" > /dev/null 2>&1
+  docker exec -u www-data nextcloud-app php occ config:app:set spreed start_calls --value=1
   docker exec -u www-data nextcloud-app php occ config:app:set spreed enabled --value="yes"
   docker exec -u www-data nextcloud-app php occ --no-warnings app:install richdocuments
   docker exec -u www-data nextcloud-app php occ --no-warnings app:enable richdocuments
@@ -53592,6 +53750,11 @@ function installNextcloud()
   docker exec -u www-data nextcloud-app php occ config:system:set trusted_domains 2 --value=$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN
   docker exec -u www-data nextcloud-app php occ config:system:set enabledPreviewProviders 0 --value="OC\\Preview\\Imaginary"
   docker exec -u www-data nextcloud-app php occ config:system:set preview_imaginary_url --value="http://nextcloud-imaginary:$NEXTCLOUD_IMAGINARY_PORT"
+  docker exec -u www-data nextcloud-app php occ config:system:delete trusted_proxies
+  docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 0 --value='$DOCKER_NETWORK_RESERVED_RANGE'
+  if ! [ -z "$RELAYSERVER_WG_SV_IP" ]; then
+    docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 1 --value='${RELAYSERVER_WG_SV_IP}/32'
+  fi
   docker exec -u www-data nextcloud-app php occ --no-warnings app:install notify_push
   docker exec -u www-data nextcloud-app php occ --no-warnings app:enable notify_push
   docker exec -u www-data nextcloud-app php occ app_api:daemon:register --net dock-ext --compute_device cpu --set-default --harp --harp_frp_address nextcloud-harp:8782 --harp_shared_key $NEXTCLOUD_HARP_SHARED_KEY harp_proxy_docker "HaRP Proxy (Docker)" docker-install http nextcloud-harp:8780 https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN
@@ -53614,7 +53777,10 @@ function installNextcloud()
   docker exec -u www-data nextcloud-app php occ maintenance:repair --include-expensive > /dev/null 2>&1
   docker exec -u www-data nextcloud-app php occ background:cron
   docker exec -u www-data nextcloud-app php occ mail:account:create "$NEXTCLOUD_ADMIN_USERNAME" "Nextcloud $(getAdminEmailName)" "$EMAIL_ADMIN_EMAIL_ADDRESS" "mailu-front" 993 ssl "$EMAIL_ADMIN_EMAIL_ADDRESS" "$EMAIL_ADMIN_PASSWORD" "mailu-front" 465 ssl "$EMAIL_ADMIN_EMAIL_ADDRESS" "$EMAIL_ADMIN_PASSWORD" > /dev/null 2>&1
+  docker exec -u www-data nextcloud-app php occ mail:repair:tags > /dev/null 2>&1
   docker exec -u www-data nextcloud-app php occ user:sync-account-data
+  NEXTCLOUD_ADMIN_APP_PASSWORD=$(docker exec -u www-data nextcloud-app sh -c "export NC_PASS=$NEXTCLOUD_ADMIN_PASSWORD && php occ user:auth-tokens:add --name="HSHQ" --password-from-env $NEXTCLOUD_ADMIN_USERNAME | tail -n 1")
+  updateConfigVar NEXTCLOUD_ADMIN_APP_PASSWORD "$NEXTCLOUD_ADMIN_APP_PASSWORD"
   sleep 5
   cd ~
   docker compose -f $HOME/nextcloud-compose-tmp.yml down -v
@@ -53860,7 +54026,6 @@ services:
       - MAIL_FROM_ADDRESS=$EMAIL_SMTP_USERNAME
       - MAIL_DOMAIN=$HOMESERVER_DOMAIN
       - "NEXTCLOUD_TRUSTED_DOMAINS=nextcloud-web"
-      - "TRUSTED_PROXIES=$TRUSTED_PROXIES"
       - NEXTCLOUD_DATA_DIR=/var/www/html/data
       - OVERWRITEHOST=$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN
       - OVERWRITECLIURL=https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN
@@ -53912,7 +54077,6 @@ services:
       - MAIL_FROM_ADDRESS=$EMAIL_SMTP_USERNAME
       - MAIL_DOMAIN=$HOMESERVER_DOMAIN
       - "NEXTCLOUD_TRUSTED_DOMAINS=nextcloud-web"
-      - "TRUSTED_PROXIES=$TRUSTED_PROXIES"
       - NEXTCLOUD_DATA_DIR=/var/www/html/data
 
   nextcloud-imaginary:
@@ -82686,7 +82850,6 @@ MYSQL_ROOT_PASSWORD=$ADMINER_DATABASE_ROOT_PASSWORD
 MYSQL_USER=$ADMINER_DATABASE_USER
 MYSQL_PASSWORD=$ADMINER_DATABASE_USER_PASSWORD
 EOFMT
-
 }
 
 function performUpdateAdminer()
@@ -86698,7 +86861,7 @@ function performOnboardingTwenty()
     t_admin_caldav_host="https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN/remote.php/dav"
     t_admin_caldav_port="443"
     t_admin_caldav_user="$NEXTCLOUD_ADMIN_USERNAME"
-    t_admin_caldav_pass="$NEXTCLOUD_ADMIN_PASSWORD"
+    t_admin_caldav_pass="$NEXTCLOUD_ADMIN_APP_PASSWORD"
     t_admin_caldav_sec="SSL_TLS"
   fi
   log(){ echo "$*" >&2; }
@@ -106078,6 +106241,7 @@ function outputDBsList()
 "LightRAG" postgres lightrag-db $LIGHTRAG_DATABASE_NAME $LIGHTRAG_DATABASE_READONLYUSER $LIGHTRAG_DATABASE_READONLYUSER_PASSWORD
 "mdCollab" postgres mdcollab-db $MDCOLLAB_DATABASE_NAME $MDCOLLAB_DATABASE_READONLYUSER $MDCOLLAB_DATABASE_READONLYUSER_PASSWORD
 "SecretSanta" postgres secretsanta-db $SECRETSANTA_DATABASE_NAME $SECRETSANTA_DATABASE_READONLYUSER $SECRETSANTA_DATABASE_READONLYUSER_PASSWORD
+"CalDiy" postgres caldiy-db $CALDIY_DATABASE_NAME $CALDIY_DATABASE_READONLYUSER $CALDIY_DATABASE_READONLYUSER_PASSWORD
 #ADD_NEW_AISTACK_DB_IMPORT_HERE
 EOFAS
 }
@@ -119568,7 +119732,7 @@ function performAutoKBInstallIntegrations()
   akbRes="$(docker exec autokb-web curl -sS -X POST \
     -H "Authorization: Bearer $AUTOKB_API_KEY" \
     -H "Content-Type: application/json" \
-    --data "{\"name\":\"HSHQSuperAdmin-Paperless-Source\",\"cron\":\"*/15 * * * * \",\"config\":{\"document_filter\":\"storage_path__id=3&owner__id=$paperless_user_id&tags__id__in=$PAPERLESS_KNOWLEDGEBASE_TAG_ID\",\"paperless_url\":\"http://paperless-app:8000\",\"paperless_token\":\"$PAPERLESS_API_TOKEN\",\"docling_url\":\"http://docling-app:5001\",\"docling_api_key\":\"$DOCLING_API_KEY\",\"chunking_enabled\":false,\"processing_mode\":\"Paperless Content\"}}" \
+    --data "{\"name\":\"HSHQSuperAdmin-Paperless-Source\",\"cron\":\"*/15 * * * * \",\"config\":{\"document_filter\":\"storage_path__id=3&owner__id=$paperless_user_id&tags__id__in=$PAPERLESS_KNOWLEDGEBASE_TAG_ID\",\"paperless_url\":\"http://paperless-app:8000\",\"paperless_token\":\"$PAPERLESS_API_TOKEN\",\"docling_url\":\"http://docling-app:5001\",\"docling_api_key\":\"$DOCLING_API_KEY\",\"chunking_enabled\":false,\"processing_mode\":\"Raw PDF\"}}" \
     -w $'\n%{http_code}' \
     "http://autokb-web:80/api/subscriptions/ePaperlessDoclingPlugin")"
   akbCode="${akbRes##*$'\n'}"
@@ -119671,7 +119835,7 @@ function addSharedPipelinesAutoKB()
   akbRes="$(docker exec autokb-web curl -sS -X POST \
     -H "Authorization: Bearer $AUTOKB_API_KEY" \
     -H "Content-Type: application/json" \
-    --data "{\"name\":\"Shared-Paperless-Source\",\"cron\":\"*/15 * * * * \",\"config\":{\"document_filter\":\"storage_path__id=2&tags__id__in=$PAPERLESS_KNOWLEDGEBASE_TAG_ID\",\"paperless_url\":\"http://paperless-app:8000\",\"paperless_token\":\"$PAPERLESS_API_TOKEN\",\"docling_url\":\"http://docling-app:5001\",\"docling_api_key\":\"$DOCLING_API_KEY\",\"chunking_enabled\":false,\"processing_mode\":\"Paperless Content\"}}" \
+    --data "{\"name\":\"Shared-Paperless-Source\",\"cron\":\"*/15 * * * * \",\"config\":{\"document_filter\":\"storage_path__id=2&tags__id__in=$PAPERLESS_KNOWLEDGEBASE_TAG_ID\",\"paperless_url\":\"http://paperless-app:8000\",\"paperless_token\":\"$PAPERLESS_API_TOKEN\",\"docling_url\":\"http://docling-app:5001\",\"docling_api_key\":\"$DOCLING_API_KEY\",\"chunking_enabled\":false,\"processing_mode\":\"Raw PDF\"}}" \
     -w $'\n%{http_code}' \
     "http://autokb-web:80/api/subscriptions/ePaperlessDoclingPlugin")"
   akbCode="${akbRes##*$'\n'}"
@@ -122550,7 +122714,7 @@ EOFMT
 # out-of-band set, but here it runs in the IN-BAND band with the anomaly
 # threshold lowered to 1 by hshq/crs-alert. A single match therefore
 # blocks the request (HTTP 403), and the enforce profiles turn the
-# resulting "WAF block" alert into a 168h ban.
+# resulting "WAF block" alert into a 90d ban.
 #
 # The out-of-band engine is intentionally EMPTY: keeping the same rules
 # there too would emit a second, non-banning "WAF out-of-band match" alert
@@ -122634,7 +122798,7 @@ EOFMT
 # ingress. Everything else that emails in monitor mode is expected to ban
 # here. Because the enforce rule set runs entirely in-band (see
 # hshq-appsec.yaml), every AppSec match is a "WAF block" alert, which
-# appsec_block_ban turns into a 168h ban + email_action. Behavioural
+# appsec_block_ban turns into a 90d ban + email_action. Behavioural
 # scenarios (Remediation true) are banned by the default_*_remediation
 # profiles.
 #
@@ -122661,7 +122825,7 @@ filters:
   - Alert.Message startsWith "WAF block" && Alert.GetScope() == "Ip"
 decisions:
   - type: ban
-    duration: 168h
+    duration: 90d
 notifications:
   - email_action
   - baseline_file
@@ -122679,7 +122843,7 @@ filters:
   - Alert.Remediation == true && Alert.GetScope() == "Ip"
 decisions:
   - type: ban
-    duration: 168h
+    duration: 90d
 notifications:
   - email_action
   - baseline_file
@@ -122692,7 +122856,7 @@ filters:
   - Alert.Remediation == true && Alert.GetScope() == "Range"
 decisions:
   - type: ban
-    duration: 168h
+    duration: 90d
 notifications:
   - email_action
   - baseline_file
@@ -122775,7 +122939,7 @@ SecRule SERVER_NAME "@rx ^($SUB_EXCALIDRAW_WEB|$SUB_EXCALIDRAW_AI)\." "id:910150
 
 SecRule SERVER_NAME "@rx ^($SUB_INSANELYFASTWHISPER_API|$SUB_INSANELYFASTWHISPER_APP)\." "id:9101600,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:/^json\.data\./"
 
-SecRule SERVER_NAME "@rx ^$SUB_LITELLM_APP\." "id:9101700,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:json.litellm_params.api_base"
+SecRule SERVER_NAME "@rx ^$SUB_LITELLM_APP\." "id:9101700,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:json.litellm_params.api_base,ctl:ruleRemoveTargetById=932260;ARGS:/^json\.object_permission\.mcp_tool_permissions\./"
 
 SecRule SERVER_NAME "@rx ^($SUB_WHITEBOARDRT_WEB|$SUB_WHITEBOARDRT_AGENT)\." "id:9101800,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
 
@@ -122792,8 +122956,11 @@ SecRule SERVER_NAME "@rx ^$SUB_MAILU\." "id:9102005,phase:1,pass,nolog,t:none,ch
 
 SecRule SERVER_NAME "@rx ^$SUB_WORDPRESS\." "id:9102100,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=920450"
 
-SecRule SERVER_NAME "@rx ^$SUB_WORDPRESS\." "id:9102101,phase:1,pass,nolog,t:none,chain"
-    SecRule REQUEST_URI "@rx ^/wp-json/wp/v2/(templates|template-parts|blocks|pages|posts|global-styles|navigation)(/|$)" "ctl:ruleRemoveTargetById=932230;ARGS:json.content,ctl:ruleRemoveTargetById=932370;ARGS:json.content,ctl:ruleRemoveTargetById=941100;ARGS:json.content,ctl:ruleRemoveTargetById=941160;ARGS:json.content,ctl:ruleRemoveTargetById=941180;ARGS:json.content"
+SecRule SERVER_NAME "@rx ^$SUB_WORDPRESS\." "id:9102101,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
+    SecRule REQUEST_URI "@rx ^/wp-json/"
+
+SecRule SERVER_NAME "@rx ^$SUB_WORDPRESS\." "id:9102102,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
+    SecRule REQUEST_URI "@rx ^/wp-admin/admin-ajax\.php"
 
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/crowdsec/hshq-behavior.yaml
@@ -122843,6 +123010,10 @@ whitelist:
       evt.Meta.target_fqdn == '$SUB_WORDPRESS.$HOMESERVER_DOMAIN' &&
       evt.Meta.http_status in ['404', '403'] &&
       evt.Meta.http_path matches '^/(wp-json|wp-admin)'
+    - >-
+      (evt.Meta.target_fqdn startsWith '$SUB_LITELLM_APP.$HOMESERVER_DOMAIN' ||
+       evt.Meta.target_fqdn startsWith '$SUB_OPENWEBUI_APP.$HOMESERVER_DOMAIN') &&
+      evt.Meta.http_status in ['401', '403']
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/crowdsec/notifications/email.yaml
 type: email
@@ -124550,6 +124721,891 @@ function performUpdateSecretSanta()
       curImageList=postgres:15.0-bullseye,hshq/secretsanta:v1
       image_update_map[0]="postgres:15.0-bullseye,postgres:15.0-bullseye"
       image_update_map[1]="hshq/secretsanta:v1,hshq/secretsanta:v1"
+    ;;
+    *)
+      is_upgrade_error=true
+      perform_update_report="ERROR ($perform_stack_name): Unknown version (v$perform_stack_ver)"
+      return
+    ;;
+  esac
+  upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
+  perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+# CalDiy
+function installCalDiy()
+{
+  set +e
+  is_integrate_hshq=$1
+  checkDeleteStackAndDirectory caldiy "CalDiy"
+  cdRes=$?
+  if [ $cdRes -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName caldiy-db)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName caldiy-app)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName caldiy-api)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName caldiy-redis)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  set -e
+  mkdir $HSHQ_STACKS_DIR/caldiy
+  mkdir $HSHQ_STACKS_DIR/caldiy/db
+  mkdir $HSHQ_STACKS_DIR/caldiy/dbexport
+  chmod 777 $HSHQ_STACKS_DIR/caldiy/dbexport
+  initServicesCredentials
+  set +e
+  addUserMailu alias $CALDIY_ADMIN_USERNAME $HOMESERVER_DOMAIN $EMAIL_ADMIN_EMAIL_ADDRESS
+  CALDIY_ADMIN_PASSWORD_HASH=$(htpasswd -bnBC 10 "" $CALDIY_ADMIN_PASSWORD | tr -d ':\n')
+  if [ -z "$CALDIY_VAPID_KEYS" ]; then
+    CALDIY_VAPID_KEYS=$(docker run --rm --network none $(getScriptImageByContainerName caldiy-app) node -e 'console.log(JSON.stringify(require("web-push").generateVAPIDKeys()))')
+    updateConfigVar CALDIY_VAPID_KEYS $CALDIY_VAPID_KEYS
+  fi
+  if [ -z "$CALDIY_NEXT_PUBLIC_VAPID_PUBLIC_KEY" ]; then
+    CALDIY_NEXT_PUBLIC_VAPID_PUBLIC_KEY=$(printf '%s' "$CALDIY_VAPID_KEYS" | sed -E 's/.*"publicKey":"([^"]+)".*/\1/')
+    updateConfigVar CALDIY_NEXT_PUBLIC_VAPID_PUBLIC_KEY $CALDIY_NEXT_PUBLIC_VAPID_PUBLIC_KEY
+  fi
+  if [ -z "$CALDIY_VAPID_PRIVATE_KEY" ]; then
+    CALDIY_VAPID_PRIVATE_KEY=$(printf '%s' "$CALDIY_VAPID_KEYS" | sed -E 's/.*"privateKey":"([^"]+)".*/\1/')
+    updateConfigVar CALDIY_VAPID_PRIVATE_KEY $CALDIY_VAPID_PRIVATE_KEY
+  fi
+  outputConfigCalDiy
+  installStack caldiy caldiy-app "Ready in" $HOME/caldiy.env 5
+  retVal=$?
+  if [ $retVal -ne 0 ]; then
+    return $retVal
+  fi
+  if ! [ "$CALDIY_INIT_ENV" = "true" ]; then
+    sendEmail -s "$FMLNAME_CALDIY_APP Admin Login Info" -b "$FMLNAME_CALDIY_APP Admin Username: $CALDIY_ADMIN_USERNAME\n$FMLNAME_CALDIY_APP Admin Email: $CALDIY_ADMIN_EMAIL_ADDRESS\n$FMLNAME_CALDIY_APP Admin Password: $CALDIY_ADMIN_PASSWORD\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
+    CALDIY_INIT_ENV=true
+    updateConfigVar CALDIY_INIT_ENV $CALDIY_INIT_ENV
+  fi
+  sleep 3
+  provisionUserCalDiy "$CALDIY_ADMIN_USERNAME" "$CALDIY_ADMIN_EMAIL_ADDRESS" "$CALDIY_ADMIN_PASSWORD" "$(getAdminEmailName) Cal.diy" true "$NEXTCLOUD_ADMIN_USERNAME" "$NEXTCLOUD_ADMIN_APP_PASSWORD"
+  addReadOnlyUserToDatabase CalDiy postgres caldiy-db $CALDIY_DATABASE_NAME $CALDIY_DATABASE_USER $CALDIY_DATABASE_USER_PASSWORD $HSHQ_STACKS_DIR/caldiy/dbexport $CALDIY_DATABASE_READONLYUSER $CALDIY_DATABASE_READONLYUSER_PASSWORD
+  if [ -z "$FMLNAME_CALDIY_APP" ]; then
+    set +e
+    echo "ERROR: Formal name is empty, returning..."
+    return 1
+  fi
+  set -e
+  inner_block=""
+  inner_block=$inner_block">>https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN {\n"
+  inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_SAFEHEADER\n"
+  inner_block=$inner_block">>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>@caldiy-api {\n"
+  inner_block=$inner_block">>>>>>>>path /api/v2 /api/v2/*\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>>>reverse_proxy @caldiy-api http://caldiy-api:80 {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>>>reverse_proxy /* http://caldiy-app:3000 {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>respond 404\n"
+  inner_block=$inner_block">>}"
+  updateCaddyBlocks $SUB_CALDIY_APP $MANAGETLS_CALDIY_APP "$is_integrate_hshq" $NETDEFAULT_CALDIY_APP "$inner_block"
+  insertSubAuthelia $SUB_CALDIY_APP.$HOMESERVER_DOMAIN bypass
+  if ! [ "$is_integrate_hshq" = "false" ]; then
+    insertEnableSvcAll caldiy "$FMLNAME_CALDIY_APP" $USERTYPE_CALDIY_APP "https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN" "caldiy.png" "$(getHeimdallOrderFromSub $SUB_CALDIY_APP $USERTYPE_CALDIY_APP)"
+    restartAllCaddyContainers
+    checkAddDBConnection true caldiy "$FMLNAME_CALDIY_APP" postgres caldiy-db $CALDIY_DATABASE_NAME $CALDIY_DATABASE_USER $CALDIY_DATABASE_USER_PASSWORD
+  fi
+}
+
+function outputConfigCalDiy()
+{
+  cat <<EOFMT > $HOME/caldiy-compose.yml
+$STACK_VERSION_PREFIX caldiy $(getScriptStackVersion caldiy)
+
+services:
+  caldiy-db:
+    image: $(getScriptImageByContainerName caldiy-db)
+    container_name: caldiy-db
+    hostname: caldiy-db
+    user: "\${PORTAINER_UID}:\${PORTAINER_GID}"
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 256mb
+    networks:
+      - int-caldiy-net
+      - dock-dbs-net
+    volumes:
+      - \${PORTAINER_HSHQ_STACKS_DIR}/caldiy/db:/var/lib/postgresql/data
+      - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/caldiy/dbexport:/dbexport
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.caldiy-hourly-db.schedule=@every 1h"
+      - "ofelia.job-exec.caldiy-hourly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.caldiy-hourly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-hourly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-hourly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-hourly-db.email-from=CalDiy Hourly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-hourly-db.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-monthly-db.schedule=0 0 8 1 * *"
+      - "ofelia.job-exec.caldiy-monthly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.caldiy-monthly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-monthly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-monthly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-monthly-db.email-from=CalDiy Monthly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-monthly-db.mail-only-on-error=false"
+
+  caldiy-app:
+    image: $(getScriptImageByContainerName caldiy-app)
+    container_name: caldiy-app
+    hostname: caldiy-app
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - caldiy-db
+      - caldiy-redis
+    networks:
+      - int-caldiy-net
+      - dock-ext-net
+      - dock-internalmail-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.caldiy-booking-reminder.schedule=@every 10m"
+      - "ofelia.job-exec.caldiy-booking-reminder.no-overlap=true"
+      - "ofelia.job-exec.caldiy-booking-reminder.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" --post-data=\"\" http://caldiy-app:3000/api/cron/bookingReminder'"
+      - "ofelia.job-exec.caldiy-booking-reminder.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-booking-reminder.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-booking-reminder.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-booking-reminder.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-booking-reminder.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.schedule=@every 10m"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.no-overlap=true"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" http://caldiy-app:3000/api/cron/calendar-subscriptions'"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.schedule=@daily"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.no-overlap=true"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" http://caldiy-app:3000/api/cron/calendar-subscriptions-cleanup'"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-change-timezone.schedule=@hourly"
+      - "ofelia.job-exec.caldiy-change-timezone.no-overlap=true"
+      - "ofelia.job-exec.caldiy-change-timezone.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" --post-data=\"\" http://caldiy-app:3000/api/cron/changeTimeZone'"
+      - "ofelia.job-exec.caldiy-change-timezone.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-change-timezone.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-change-timezone.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-change-timezone.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-change-timezone.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-selected-calendars.schedule=@daily"
+      - "ofelia.job-exec.caldiy-selected-calendars.no-overlap=true"
+      - "ofelia.job-exec.caldiy-selected-calendars.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" http://caldiy-app:3000/api/cron/selected-calendars'"
+      - "ofelia.job-exec.caldiy-selected-calendars.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-selected-calendars.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-selected-calendars.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-selected-calendars.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-selected-calendars.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-sync-app-meta.schedule=@daily"
+      - "ofelia.job-exec.caldiy-sync-app-meta.no-overlap=true"
+      - "ofelia.job-exec.caldiy-sync-app-meta.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" --post-data=\"\" http://caldiy-app:3000/api/cron/syncAppMeta'"
+      - "ofelia.job-exec.caldiy-sync-app-meta.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-sync-app-meta.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-sync-app-meta.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-sync-app-meta.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-sync-app-meta.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-webhook-triggers.schedule=@every 1m"
+      - "ofelia.job-exec.caldiy-webhook-triggers.no-overlap=true"
+      - "ofelia.job-exec.caldiy-webhook-triggers.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" --post-data=\"\" http://caldiy-app:3000/api/cron/webhookTriggers'"
+      - "ofelia.job-exec.caldiy-webhook-triggers.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-webhook-triggers.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-webhook-triggers.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-webhook-triggers.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-webhook-triggers.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-tasker-cron.schedule=@every 1m"
+      - "ofelia.job-exec.caldiy-tasker-cron.no-overlap=true"
+      - "ofelia.job-exec.caldiy-tasker-cron.command=sh -c 'wget -q -O /dev/null --header=\"authorization: Bearer \$\${CRON_SECRET}\" http://caldiy-app:3000/api/tasks/cron'"
+      - "ofelia.job-exec.caldiy-tasker-cron.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-tasker-cron.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-tasker-cron.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-tasker-cron.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-tasker-cron.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.schedule=@daily"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.no-overlap=true"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.command=sh -c 'wget -q -O /dev/null --header=\"authorization: Bearer \$\${CRON_SECRET}\" http://caldiy-app:3000/api/tasks/cleanup'"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.mail-only-on-error=true"
+
+  caldiy-api:
+    image: $(getScriptImageByContainerName caldiy-api)
+    container_name: caldiy-api
+    hostname: caldiy-api
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - caldiy-db
+      - caldiy-redis
+    networks:
+      - int-caldiy-net
+      - dock-ext-net
+      - dock-internalmail-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  caldiy-redis:
+    image: $(getScriptImageByContainerName caldiy-redis)
+    container_name: caldiy-redis
+    hostname: caldiy-redis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: redis-server
+      --requirepass $CALDIY_REDIS_PASSWORD
+    networks:
+      - dock-dbs-net
+      - int-caldiy-net
+
+networks:
+  dock-proxy-net:
+    name: dock-proxy
+    external: true
+  dock-internalmail-net:
+    name: dock-internalmail
+    external: true
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-dbs-net:
+    name: dock-dbs
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-caldiy-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+
+EOFMT
+  cat <<EOFMT > $HOME/caldiy.env
+TZ=\${PORTAINER_TZ}
+POSTGRES_DB=$CALDIY_DATABASE_NAME
+POSTGRES_USER=$CALDIY_DATABASE_USER
+POSTGRES_PASSWORD=$CALDIY_DATABASE_USER_PASSWORD
+DATABASE_URL=postgresql://$CALDIY_DATABASE_USER:$CALDIY_DATABASE_USER_PASSWORD@caldiy-db:5432/$CALDIY_DATABASE_NAME
+DATABASE_DIRECT_URL=\${DATABASE_URL}
+DATABASE_READ_URL=\${DATABASE_URL}
+DATABASE_WRITE_URL=\${DATABASE_URL}
+DATABASE_HOST=caldiy-db:5432
+REDIS_URL=redis://:$CALDIY_REDIS_PASSWORD@caldiy-redis:6379
+NEXT_PUBLIC_WEBAPP_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN
+NEXT_PUBLIC_WEBSITE_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN
+NEXT_PUBLIC_EMBED_LIB_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/embed/embed.js
+NEXTAUTH_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/api/auth
+NEXTAUTH_SECRET=$CALDIY_NEXTAUTH_SECRET
+NEXTAUTH_URL_INTERNAL=http://127.0.0.1:3000/api/auth
+API_PORT=80
+API_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/api
+WEB_APP_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN
+API_KEY_PREFIX=cal_
+REWRITE_API_V2_PREFIX=1
+LOG_LEVEL=info
+TASKER_ENABLE_WEBHOOKS=1
+TASKER_ENABLE_EMAILS=1
+STRIPE_API_KEY=sk_test_dummy
+STRIPE_WEBHOOK_SECRET=whsec_dummy
+CRON_ENABLE_APP_SYNC=true
+CRON_API_KEY=$CALDIY_CRON_API_KEY
+CALENDSO_ENCRYPTION_KEY=$CALDIY_CALENDSO_ENCRYPTION_KEY
+JWT_SECRET=$CALDIY_JWT_SECRET
+CRON_SECRET=$CALDIY_CRON_SECRET
+CALCOM_CREDENTIAL_SYNC_SECRET=$CALDIY_CALCOM_CREDENTIAL_SYNC_SECRET
+CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY=$CALDIY_CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY
+CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY=$CALDIY_CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY
+CAL_VIDEO_RECORDING_TOKEN_SECRET=$CALDIY_CAL_VIDEO_RECORDING_TOKEN_SECRET
+GOOGLE_WEBHOOK_TOKEN=$CALDIY_GOOGLE_WEBHOOK_TOKEN
+MICROSOFT_WEBHOOK_TOKEN=$CALDIY_MICROSOFT_WEBHOOK_TOKEN
+NEXT_PUBLIC_VAPID_PUBLIC_KEY=$CALDIY_NEXT_PUBLIC_VAPID_PUBLIC_KEY
+VAPID_PRIVATE_KEY=$CALDIY_VAPID_PRIVATE_KEY
+EMAIL_FROM=$EMAIL_ADMIN_EMAIL_ADDRESS
+EMAIL_FROM_NAME=Cal.diy $(getAdminEmailName)
+EMAIL_SERVER="smtp://$SMTP_HOSTNAME:$SMTP_HOSTPORT/?ignoreTLS=true"
+NODE_ENV=production
+NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
+CALCOM_TELEMETRY_DISABLED=1
+CSP_POLICY=
+NEXT_PUBLIC_APP_NAME=Cal.diy
+NEXT_PUBLIC_COMPANY_NAME=$HOMESERVER_NAME
+NEXT_PUBLIC_SUPPORT_MAIL_ADDRESS=$EMAIL_ADMIN_EMAIL_ADDRESS
+NEXT_PUBLIC_DISABLE_SIGNUP=true
+NEXT_PUBLIC_MINUTES_TO_BOOK=5
+NEXT_PUBLIC_WEBSITE_TERMS_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/terms
+NEXT_PUBLIC_WEBSITE_PRIVACY_POLICY_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/privacy
+CALDIY_JITSI_URL=https://$SUB_JITSI.$HOMESERVER_DOMAIN
+CALDIY_JITSI_PATH_PATTERN=cal-{uuid}
+CALDIY_DEFAULT_LOCATION=integrations:jitsi
+EOFMT
+}
+
+function provisionUserCalDiy()
+{
+  set +e
+  docker ps | grep -q caldiy-app > /dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    return
+  fi
+  local container username email password admin name timezone default_location default_conferencing_app nextcloud_username nextcloud_app_password nextcloud_url nextcloud_calendar connect_caldav nextcloud_config_error jitsi_url jitsi_path_pattern connect_jitsi payload js status i
+  username="${1:-}"
+  email="${2:-}"
+  password="${3:-}"
+  name="${4:-}"
+  admin="${5:-false}"
+  nextcloud_username="${6:-}"
+  nextcloud_app_password="${7:-}"
+  nextcloud_url="https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN/remote.php/dav"
+  nextcloud_calendar="Personal"
+  timezone="$TZ"
+  default_location=""
+  default_conferencing_app=""
+  jitsi_url="https://$SUB_JITSI.$HOMESERVER_DOMAIN"
+  jitsi_path_pattern="cal-{uuid}"
+  if [ -n "$jitsi_url" ]; then
+    while [ "${jitsi_url%/}" != "$jitsi_url" ]; do jitsi_url="${jitsi_url%/}"; done
+    case "$jitsi_url" in
+      http://*|https://*) connect_jitsi=true ;;
+      *) echo "CALDIY_JITSI_URL must start with http:// or https://" >&2; return 2 ;;
+    esac
+  else
+    connect_jitsi=false
+  fi
+  docker ps | grep -q nextcloud-app > /dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    nextcloud_username=""
+    nextcloud_app_password=""
+  fi
+  if [ -z "$username" ] || [ -z "$email" ] || [ -z "$password" ]; then
+    echo "usage: caldiy_provision_user <username> <email> <password> <admin:true|false> [name] [timezone] [nextcloud_username] [nextcloud_app_password] [nextcloud_url] [nextcloud_calendar]" >&2
+    return 2
+  fi
+  admin=$(printf '%s' "$admin" | tr '[:upper:]' '[:lower:]')
+  case "$admin" in
+    true|1|yes|admin) admin=true ;;
+    false|0|no|user) admin=false ;;
+    *) echo "admin must be true or false" >&2; return 2 ;;
+  esac
+  nextcloud_config_error=""
+  if [ -n "$nextcloud_username" ] && [ -n "$nextcloud_app_password" ]; then
+    connect_caldav=true
+  elif [ -n "$nextcloud_username" ] || [ -n "$nextcloud_app_password" ]; then
+    connect_caldav=false
+    nextcloud_config_error="nextcloud username and app password must both be provided; skipping caldav integration"
+    echo "$nextcloud_config_error" >&2
+  else
+    connect_caldav=false
+  fi
+  for i in $(seq 1 60); do
+    status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "caldiy-app" 2>/dev/null || true)
+    if [ "$status" = "healthy" ] || [ "$status" = "running" ]; then break; fi
+    sleep 2
+  done
+  if [ "$status" != "healthy" ] && [ "$status" != "running" ]; then
+    echo "container caldiy-app is not running" >&2
+    return 1
+  fi
+  if [ -z "$timezone" ]; then
+    timezone=$(docker exec "caldiy-app" printenv TZ 2>/dev/null || true)
+  fi
+  timezone="${timezone:-UTC}"
+  payload=$(printf '%s\0' "$username" "$email" "$password" "$admin" "$name" "$timezone" "$default_location" "$default_conferencing_app" "$nextcloud_username" "$nextcloud_app_password" "$nextcloud_url" "$nextcloud_calendar" "$connect_caldav" "$nextcloud_config_error" "$jitsi_url" "$jitsi_path_pattern" "$connect_jitsi" | base64 | tr -d '\n')
+  read -r -d '' js <<'NODE' || true
+const { prisma } = require("@calcom/prisma");
+const bcrypt = require("bcryptjs");
+const raw = Buffer.from(require("fs").readFileSync(0, "utf8"), "base64").toString("utf8");
+const [inputUsername, inputEmail, inputPassword, inputAdmin, inputName, inputTimeZone, inputLocation, inputDefaultApp, inputNcUsername, inputNcPassword, inputNcUrl, inputNcCalendar, inputNcConnect, inputNcConfigError, inputJitsiUrl, inputJitsiPathPattern, inputJitsiConnect] = raw.split("\0");
+const admin = inputAdmin === "true";
+const email = inputEmail.trim().toLowerCase();
+const slugify = (value) => value.toLowerCase().trim().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^.\p{L}\p{N}\p{Zs}]+/gu, "-").replace(/[\s_#]+/g, "-").replace(/^-+/, "").replace(/\.{2,}/g, ".").replace(/^\.+/, "").replace(/-+/g, "-").replace(/-+$/, "").replace(/\.*$/, "");
+const username = slugify(inputUsername);
+const reserved = new Set(["admin", "api", "apps", "auth", "availability", "bookings", "d", "embed", "enterprise", "event-types", "getting-started", "icons", "login", "logout", "maintenance", "more", "onboarding", "org", "payment", "refer", "reschedule", "settings", "signup", "team", "upgrade", "video"]);
+const timeZone = inputTimeZone || process.env.TZ || "UTC";
+const name = (inputName || "").trim() || username.split(/[-_.]+/).filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+const passwordOk = (value, strict) => value.length >= (strict ? 15 : 7) && /[a-z]/.test(value) && /[A-Z]/.test(value) && /\d/.test(value);
+const fail = (message) => { throw new Error(message); };
+(async () => {
+  try {
+    if (!username || username.includes("+")) fail("invalid username");
+    if (reserved.has(username)) fail("username is reserved");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail("invalid email");
+    if (!passwordOk(inputPassword, admin)) fail(admin ? "admin password must be at least 15 characters and include upper, lower and a digit" : "password must be at least 7 characters and include upper, lower and a digit");
+    try { new Intl.DateTimeFormat("en", { timeZone }); } catch { fail("invalid timezone: " + timeZone); }
+    const jitsiConnect = inputJitsiConnect === "true";
+    let jitsiUrl = (inputJitsiUrl || "").trim().replace(/\/+$/, "");
+    const jitsiPathPattern = (inputJitsiPathPattern || "").trim() || "cal-{uuid}";
+    if (jitsiConnect) {
+      let parsedJitsiUrl;
+      try { parsedJitsiUrl = new URL(jitsiUrl); } catch { fail("invalid jitsi url"); }
+      if (parsedJitsiUrl.protocol !== "https:" && parsedJitsiUrl.protocol !== "http:") fail("jitsi url must be http or https");      if (parsedJitsiUrl.username || parsedJitsiUrl.password) fail("jitsi url must not include credentials");
+      if (parsedJitsiUrl.search || parsedJitsiUrl.hash) fail("jitsi url must not include a query or fragment");
+      jitsiUrl = parsedJitsiUrl.origin + parsedJitsiUrl.pathname.replace(/\/+$/, "");
+    }
+    const hash = await bcrypt.hash(inputPassword, 12);
+    let jitsi = null;
+    const result = await prisma.$transaction(async (tx) => {
+      const byEmail = await tx.user.findUnique({ where: { email } });
+      const byUsername = await tx.user.findFirst({ where: { username, organizationId: null } });
+      if (byEmail && byEmail.organizationId) fail("email belongs to an organization member");
+      if (byEmail && byUsername && byEmail.id !== byUsername.id) fail("email and username belong to different users");
+      if (!byEmail && byUsername && byUsername.email !== email) fail("username already belongs to another email");
+      let user = byEmail || byUsername;
+      if (!user && !admin && (await tx.user.count()) === 0) fail("no admin exists; provision the admin first");
+      const wasAdmin = user?.role === "ADMIN";
+      if (user) {
+        user = await tx.user.update({ where: { id: user.id }, data: { username, email, name, role: admin || wasAdmin ? "ADMIN" : "USER", timeZone, completedOnboarding: true, emailVerified: user.emailVerified || new Date(), identityProvider: "CAL", creationSource: "WEBAPP", locale: user.locale || "en", weekStart: user.weekStart || "Sunday", timeFormat: user.timeFormat || 12 } });      } else {
+        user = await tx.user.create({ data: { username, email, name, role: admin ? "ADMIN" : "USER", timeZone, completedOnboarding: true, emailVerified: new Date(), identityProvider: "CAL", creationSource: "WEBAPP", locale: "en", weekStart: "Sunday", timeFormat: 12 } });
+      }
+      await tx.userPassword.upsert({ where: { userId: user.id }, update: { hash }, create: { userId: user.id, hash } });
+      let schedule = user.defaultScheduleId ? await tx.schedule.findFirst({ where: { id: user.defaultScheduleId, userId: user.id } }) : null;
+      if (!schedule) schedule = await tx.schedule.findFirst({ where: { userId: user.id }, orderBy: { id: "asc" } });
+      if (!schedule) schedule = await tx.schedule.create({ data: { userId: user.id, name: "Working hours", timeZone, availability: { createMany: { data: [{ days: [1, 2, 3, 4, 5], startTime: new Date("1970-01-01T09:00:00.000Z"), endTime: new Date("1970-01-01T17:00:00.000Z") }] } } } });
+      if (!schedule.timeZone) await tx.schedule.update({ where: { id: schedule.id }, data: { timeZone } });
+      if (user.defaultScheduleId !== schedule.id) user = await tx.user.update({ where: { id: user.id }, data: { defaultScheduleId: schedule.id } });
+      if ((await tx.eventType.count({ where: { userId: user.id } })) === 0) {
+        const locations = inputLocation ? [{ type: inputLocation }] : jitsiConnect ? [{ type: "integrations:jitsi" }] : process.env.DAILY_API_KEY ? [{ type: "integrations:daily" }] : [];
+        const defaults = [{ title: "15 min meeting", slug: "15min", length: 15 }, { title: "30 min meeting", slug: "30min", length: 30 }, { title: "Secret meeting", slug: "secret", length: 15, hidden: true }];
+        for (const eventType of defaults) await tx.eventType.create({ data: { ...eventType, userId: user.id, users: { connect: { id: user.id } }, locations } });
+      }
+      if (inputDefaultApp) {
+        if (inputDefaultApp !== "daily-video" || !process.env.DAILY_API_KEY) {
+          console.warn("Skipping default conferencing app; only daily-video with DAILY_API_KEY is auto-supported");
+        } else {
+          const metadata = user.metadata && typeof user.metadata === "object" && !Array.isArray(user.metadata) ? user.metadata : {};
+          await tx.user.update({ where: { id: user.id }, data: { metadata: { ...metadata, defaultConferencingApp: { appSlug: "daily-video", appLink: "" } } } });
+        }
+      }
+      if (jitsiConnect) {
+        const jitsiApp = await tx.app.findUnique({ where: { slug: "jitsi" }, select: { enabled: true, keys: true } });
+        if (!jitsiApp) fail("jitsi app is not seeded");
+        const jitsiKeys = jitsiApp.keys && typeof jitsiApp.keys === "object" && !Array.isArray(jitsiApp.keys) ? jitsiApp.keys : {};
+        await tx.app.update({ where: { slug: "jitsi" }, data: { enabled: true, keys: { ...jitsiKeys, jitsiHost: jitsiUrl, jitsiPathPattern } } });
+        let jitsiCredential = await tx.credential.findFirst({ where: { userId: user.id, type: "jitsi_video" }, select: { id: true } });
+        if (!jitsiCredential) jitsiCredential = await tx.credential.create({ data: { type: "jitsi_video", appId: "jitsi", key: {}, userId: user.id, invalid: false }, select: { id: true } });
+        jitsi = { credentialId: jitsiCredential.id, host: jitsiUrl, pathPattern: jitsiPathPattern };
+      }
+      return { id: user.id, username: user.username, email: user.email, role: user.role, scheduleId: schedule.id };
+    });
+    let caldav = null;
+    let caldavError = inputNcConfigError || null;
+    if (inputNcConnect === "true") {
+      caldavError = null;
+      try {
+        const encryptionKey = process.env.CALENDSO_ENCRYPTION_KEY || "";
+        if (!encryptionKey) throw new Error("CALENDSO_ENCRYPTION_KEY is not set");
+        const ncUrl = (inputNcUrl || "").trim();
+        let parsedUrl;
+        try { parsedUrl = new URL(ncUrl); } catch { throw new Error("invalid nextcloud url"); }
+        if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") throw new Error("nextcloud url must be http or https");
+        const ncUsername = (inputNcUsername || "").trim();
+        if (!ncUsername) throw new Error("nextcloud username is empty");
+        if (!inputNcPassword) throw new Error("nextcloud app password is empty");
+        const { symmetricEncrypt, symmetricDecrypt } = require("@calcom/lib/crypto");
+        const encryptedKey = symmetricEncrypt(JSON.stringify({ username: ncUsername, password: inputNcPassword, url: ncUrl }), encryptionKey);
+        const { BuildCalendarService } = require("@calcom/app-store/caldavcalendar/lib");
+        const service = BuildCalendarService({ id: 0, key: encryptedKey, type: "caldav_calendar", appId: "caldav-calendar", userId: result.id, user: { email } });
+        const calendars = await service.listCalendars();
+        if (!calendars.length) throw new Error("no VEVENT calendars found");
+        const wanted = (inputNcCalendar || "Personal").trim() || "Personal";
+        const byUrl = calendars.find((c) => c.externalId === wanted);
+        const byName = calendars.find((c) => (c.name || "").toLowerCase() === wanted.toLowerCase());
+        const byPersonal = calendars.find((c) => { try { return /\/personal\/?$/i.test(new URL(c.externalId).pathname); } catch { return false; } });
+        const calendar = byUrl || byName || (wanted.toLowerCase() === "personal" ? byPersonal : undefined);
+        if (!calendar) throw new Error('calendar "' + wanted + '" not found; available: ' + calendars.map((c) => c.name || c.externalId).join(", "));
+        const normalizedUrl = ncUrl.replace(/\/+$/, "");
+        caldav = await prisma.$transaction(async (tx) => {
+          const app = await tx.app.findUnique({ where: { slug: "caldav-calendar" }, select: { enabled: true } });
+          if (!app) throw new Error("caldav-calendar app is not seeded");
+          if (!app.enabled) await tx.app.update({ where: { slug: "caldav-calendar" }, data: { enabled: true } });
+          const existingCredentials = await tx.credential.findMany({ where: { userId: result.id, type: "caldav_calendar" }, select: { id: true, key: true } });
+          let credentialId = null;
+          for (const credential of existingCredentials) {
+            if (typeof credential.key !== "string") continue;
+            try {
+              const data = JSON.parse(symmetricDecrypt(credential.key, encryptionKey));
+              if (typeof data?.url === "string" && data.url.replace(/\/+$/, "") === normalizedUrl) { credentialId = credential.id; break; }
+            } catch {}
+          }
+          if (credentialId) {
+            await tx.credential.update({ where: { id: credentialId }, data: { key: encryptedKey, encryptedKey: null, appId: "caldav-calendar", type: "caldav_calendar", invalid: false } });
+          } else {
+            const created = await tx.credential.create({ data: { type: "caldav_calendar", key: encryptedKey, encryptedKey: null, userId: result.id, appId: "caldav-calendar", invalid: false } });
+            credentialId = created.id;
+          }
+          const existingSelection = await tx.selectedCalendar.findFirst({ where: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, eventTypeId: null }, select: { id: true } });
+          if (existingSelection) {
+            await tx.selectedCalendar.update({ where: { id: existingSelection.id }, data: { credentialId } });
+          } else {
+            await tx.selectedCalendar.create({ data: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, credentialId } });
+          }
+          await tx.destinationCalendar.upsert({
+            where: { userId: result.id },
+            update: { integration: "caldav_calendar", externalId: calendar.externalId, primaryEmail: null, credentialId, delegationCredentialId: null },
+            create: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, primaryEmail: null, credentialId },
+          });
+          return { credentialId, calendar: calendar.name || calendar.externalId, externalId: calendar.externalId, selected: true, destination: true };
+        });
+      } catch (error) {
+        caldavError = error instanceof Error ? error.message : String(error);
+        console.warn("caldav integration skipped: " + caldavError);
+      }
+    }
+    console.log(JSON.stringify({ ...result, jitsi, caldav, caldavError }));
+  } catch (error) {
+    console.error("provision failed: " + (error instanceof Error ? error.message : String(error)));
+    process.exitCode = 1;
+  } finally {
+    await prisma.$disconnect();
+  }
+})();
+NODE
+  printf '%s' "$payload" | docker exec -i "caldiy-app" npx ts-node --transpile-only -e "$js"
+}
+
+function provisionUserCalDiy()
+{
+  set +e
+  docker ps | grep -q caldiy-app > /dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    return
+  fi
+  local container username email password admin name timezone default_location default_conferencing_app nextcloud_username nextcloud_app_password nextcloud_url nextcloud_calendar connect_caldav nextcloud_config_error jitsi_url jitsi_path_pattern connect_jitsi talk_host talk_username talk_app_password talk_pattern connect_talk talk_config_error payload js status i
+  username="${1:-}"
+  email="${2:-}"
+  password="${3:-}"
+  name="${4:-}"
+  admin="${5:-false}"
+  nextcloud_username="${6:-}"
+  nextcloud_app_password="${7:-}"
+  nexcloud_host="https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN"
+  nextcloud_url="${nexcloud_host}/remote.php/dav"
+  nextcloud_calendar="Personal"
+  timezone="$TZ"
+  default_location=""
+  default_conferencing_app=""
+  jitsi_url="https://$SUB_JITSI.$HOMESERVER_DOMAIN"
+  jitsi_path_pattern="caldiy-{uuid}"
+  talk_host="${nexcloud_host}"
+  talk_username="$nextcloud_username"
+  talk_app_password="$nextcloud_app_password"
+  talk_pattern="caldiy-{uuid}"
+  if [ -n "$jitsi_url" ]; then
+    while [ "${jitsi_url%/}" != "$jitsi_url" ]; do jitsi_url="${jitsi_url%/}"; done
+    case "$jitsi_url" in
+      http://*|https://*) connect_jitsi=true ;;
+      *) echo "CALDIY_JITSI_URL must start with http:// or https://" >&2; return 2 ;;
+    esac
+  else
+    connect_jitsi=false
+  fi
+  docker ps | grep -q nextcloud-app > /dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    nextcloud_username=""
+    nextcloud_app_password=""
+  fi
+  talk_config_error=""
+  if [ -n "$talk_host" ]; then
+    while [ "${talk_host%/}" != "$talk_host" ]; do talk_host="${talk_host%/}"; done
+    case "$talk_host" in
+      http://*|https://*) ;;
+      *) echo "CALDIY_NEXTCLOUD_TALK_HOST must start with http:// or https://" >&2; return 2 ;;
+    esac
+    if [ -z "$talk_username" ] || [ -z "$talk_app_password" ]; then
+      connect_talk=false
+      talk_config_error="nextcloud talk username and app password must both be provided; skipping nextcloud talk integration"
+      echo "$talk_config_error" >&2
+    else
+      connect_talk=true
+    fi
+  else
+    connect_talk=false
+  fi
+  if [ -z "$username" ] || [ -z "$email" ] || [ -z "$password" ]; then
+    echo "usage: caldiy_provision_user <username> <email> <password> <admin:true|false> [name] [timezone] [nextcloud_username] [nextcloud_app_password] [nextcloud_url] [nextcloud_calendar]" >&2
+    return 2
+  fi
+  admin=$(printf '%s' "$admin" | tr '[:upper:]' '[:lower:]')
+  case "$admin" in
+    true|1|yes|admin) admin=true ;;
+    false|0|no|user) admin=false ;;
+    *) echo "admin must be true or false" >&2; return 2 ;;
+  esac
+  nextcloud_config_error=""
+  if [ -n "$nextcloud_username" ] && [ -n "$nextcloud_app_password" ]; then
+    connect_caldav=true
+  elif [ -n "$nextcloud_username" ] || [ -n "$nextcloud_app_password" ]; then
+    connect_caldav=false
+    nextcloud_config_error="nextcloud username and app password must both be provided; skipping caldav integration"
+    echo "$nextcloud_config_error" >&2
+  else
+    connect_caldav=false
+  fi
+  for i in $(seq 1 60); do
+    status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "caldiy-app" 2>/dev/null || true)
+    if [ "$status" = "healthy" ] || [ "$status" = "running" ]; then break; fi
+    sleep 2
+  done
+  if [ "$status" != "healthy" ] && [ "$status" != "running" ]; then
+    echo "container caldiy-app is not running" >&2
+    return 1
+  fi
+  if [ -z "$timezone" ]; then
+    timezone=$(docker exec "caldiy-app" printenv TZ 2>/dev/null || true)
+  fi
+  timezone="${timezone:-UTC}"
+  payload=$(printf '%s\0' "$username" "$email" "$password" "$admin" "$name" "$timezone" "$default_location" "$default_conferencing_app" "$nextcloud_username" "$nextcloud_app_password" "$nextcloud_url" "$nextcloud_calendar" "$connect_caldav" "$nextcloud_config_error" "$jitsi_url" "$jitsi_path_pattern" "$connect_jitsi" "$talk_host" "$talk_username" "$talk_app_password" "$talk_pattern" "$connect_talk" "$talk_config_error" | base64 | tr -d '\n')
+  read -r -d '' js <<'NODE' || true
+const { prisma } = require("@calcom/prisma");
+const bcrypt = require("bcryptjs");
+const { symmetricEncrypt, symmetricDecrypt } = require("@calcom/lib/crypto");
+const raw = Buffer.from(require("fs").readFileSync(0, "utf8"), "base64").toString("utf8");
+const [inputUsername, inputEmail, inputPassword, inputAdmin, inputName, inputTimeZone, inputLocation, inputDefaultApp, inputNcUsername, inputNcPassword, inputNcUrl, inputNcCalendar, inputNcConnect, inputNcConfigError, inputJitsiUrl, inputJitsiPathPattern, inputJitsiConnect, inputTalkHost, inputTalkUsername, inputTalkPassword, inputTalkPattern, inputTalkConnect, inputTalkConfigError] = raw.split("\0");
+const admin = inputAdmin === "true";
+const email = inputEmail.trim().toLowerCase();
+const slugify = (value) => value.toLowerCase().trim().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^.\p{L}\p{N}\p{Zs}]+/gu, "-").replace(/[\s_#]+/g, "-").replace(/^-+/, "").replace(/\.{2,}/g, ".").replace(/^\.+/, "").replace(/-+/g, "-").replace(/-+$/, "").replace(/\.*$/, "");
+const username = slugify(inputUsername);
+const reserved = new Set(["admin", "api", "apps", "auth", "availability", "bookings", "d", "embed", "enterprise", "event-types", "getting-started", "icons", "login", "logout", "maintenance", "more", "onboarding", "org", "payment", "refer", "reschedule", "settings", "signup", "team", "upgrade", "video"]);
+const timeZone = inputTimeZone || process.env.TZ || "UTC";
+const name = (inputName || "").trim() || username.split(/[-_.]+/).filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+const passwordOk = (value, strict) => value.length >= (strict ? 15 : 7) && /[a-z]/.test(value) && /[A-Z]/.test(value) && /\d/.test(value);
+const fail = (message) => { throw new Error(message); };
+(async () => {
+  try {
+    if (!username || username.includes("+")) fail("invalid username");
+    if (reserved.has(username)) fail("username is reserved");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail("invalid email");
+    if (!passwordOk(inputPassword, admin)) fail(admin ? "admin password must be at least 15 characters and include upper, lower and a digit" : "password must be at least 7 characters and include upper, lower and a digit");
+    try { new Intl.DateTimeFormat("en", { timeZone }); } catch { fail("invalid timezone: " + timeZone); }
+    const jitsiConnect = inputJitsiConnect === "true";
+    let jitsiUrl = (inputJitsiUrl || "").trim().replace(/\/+$/, "");
+    const jitsiPathPattern = (inputJitsiPathPattern || "").trim() || "cal-{uuid}";
+    if (jitsiConnect) {
+      let parsedJitsiUrl;
+      try { parsedJitsiUrl = new URL(jitsiUrl); } catch { fail("invalid jitsi url"); }
+      if (parsedJitsiUrl.protocol !== "https:" && parsedJitsiUrl.protocol !== "http:") fail("jitsi url must be http or https");      if (parsedJitsiUrl.username || parsedJitsiUrl.password) fail("jitsi url must not include credentials");
+      if (parsedJitsiUrl.search || parsedJitsiUrl.hash) fail("jitsi url must not include a query or fragment");
+      jitsiUrl = parsedJitsiUrl.origin + parsedJitsiUrl.pathname.replace(/\/+$/, "");
+    }
+    const talkConnect = inputTalkConnect === "true";
+    let talkError = inputTalkConfigError || null;
+    let talkReady = false;
+    let talkUrl = (inputTalkHost || "").trim().replace(/\/+$/, "");
+    const talkUsername = (inputTalkUsername || "").trim();
+    const talkPassword = inputTalkPassword || "";
+    const talkPattern = (inputTalkPattern || "").trim() || "{uuid}";
+    let talkEncryptedKey = null;
+    let talkCredentialId = null;
+    if (talkConnect) {
+      try {
+        const encryptionKey = process.env.CALENDSO_ENCRYPTION_KEY || "";
+        if (!encryptionKey) throw new Error("CALENDSO_ENCRYPTION_KEY is not set");
+        if (!talkUsername) throw new Error("nextcloud talk username is empty");
+        if (!talkPassword) throw new Error("nextcloud talk app password is empty");
+        let parsedTalkUrl;
+        try { parsedTalkUrl = new URL(talkUrl); } catch { throw new Error("invalid nextcloud talk url"); }
+        if (parsedTalkUrl.protocol !== "https:" && parsedTalkUrl.protocol !== "http:") throw new Error("nextcloud talk url must be http or https");
+        if (parsedTalkUrl.username || parsedTalkUrl.password) throw new Error("nextcloud talk url must not include credentials");
+        if (parsedTalkUrl.search || parsedTalkUrl.hash) throw new Error("nextcloud talk url must not include a query or fragment");
+        talkUrl = parsedTalkUrl.origin + parsedTalkUrl.pathname.replace(/\/+$/, "");
+        const talkApp = await prisma.app.findUnique({ where: { slug: "nextcloudtalk" }, select: { enabled: true } });
+        if (!talkApp) throw new Error("nextcloudtalk app is not seeded");
+        const auth = "Basic " + Buffer.from(`${talkUsername}:${talkPassword}`).toString("base64");
+        const response = await fetch(`${talkUrl}/ocs/v2.php/cloud/user`, { headers: { Accept: "application/json", "OCS-APIRequest": "true", Authorization: auth } });
+        if (!response.ok) throw new Error("nextcloud talk authentication failed (" + response.status + ")");
+        talkEncryptedKey = symmetricEncrypt(JSON.stringify({ authType: "app-password", username: talkUsername, password: talkPassword, host: talkUrl }), encryptionKey);
+        talkReady = true;
+      } catch (error) {
+        talkError = error instanceof Error ? error.message : String(error);
+        console.warn("nextcloud talk integration skipped: " + talkError);
+      }
+    }
+    const hash = await bcrypt.hash(inputPassword, 12);
+    let jitsi = null;
+    const result = await prisma.$transaction(async (tx) => {
+      const byEmail = await tx.user.findUnique({ where: { email } });
+      const byUsername = await tx.user.findFirst({ where: { username, organizationId: null } });
+      if (byEmail && byEmail.organizationId) fail("email belongs to an organization member");
+      if (byEmail && byUsername && byEmail.id !== byUsername.id) fail("email and username belong to different users");
+      if (!byEmail && byUsername && byUsername.email !== email) fail("username already belongs to another email");
+      let user = byEmail || byUsername;
+      if (!user && !admin && (await tx.user.count()) === 0) fail("no admin exists; provision the admin first");
+      const wasAdmin = user?.role === "ADMIN";
+      if (user) {
+        user = await tx.user.update({ where: { id: user.id }, data: { username, email, name, role: admin || wasAdmin ? "ADMIN" : "USER", timeZone, completedOnboarding: true, emailVerified: user.emailVerified || new Date(), identityProvider: "CAL", creationSource: "WEBAPP", locale: user.locale || "en", weekStart: user.weekStart || "Sunday", timeFormat: user.timeFormat || 12 } });      } else {
+        user = await tx.user.create({ data: { username, email, name, role: admin ? "ADMIN" : "USER", timeZone, completedOnboarding: true, emailVerified: new Date(), identityProvider: "CAL", creationSource: "WEBAPP", locale: "en", weekStart: "Sunday", timeFormat: 12 } });
+      }
+      await tx.userPassword.upsert({ where: { userId: user.id }, update: { hash }, create: { userId: user.id, hash } });
+      let schedule = user.defaultScheduleId ? await tx.schedule.findFirst({ where: { id: user.defaultScheduleId, userId: user.id } }) : null;
+      if (!schedule) schedule = await tx.schedule.findFirst({ where: { userId: user.id }, orderBy: { id: "asc" } });
+      if (!schedule) schedule = await tx.schedule.create({ data: { userId: user.id, name: "Working hours", timeZone, availability: { createMany: { data: [{ days: [1, 2, 3, 4, 5], startTime: new Date("1970-01-01T09:00:00.000Z"), endTime: new Date("1970-01-01T17:00:00.000Z") }] } } } });
+      if (!schedule.timeZone) await tx.schedule.update({ where: { id: schedule.id }, data: { timeZone } });
+      if (user.defaultScheduleId !== schedule.id) user = await tx.user.update({ where: { id: user.id }, data: { defaultScheduleId: schedule.id } });
+      if (talkReady) {
+        const talkApp = await tx.app.findUnique({ where: { slug: "nextcloudtalk" }, select: { keys: true } });
+        if (!talkApp) fail("nextcloudtalk app is not seeded");
+        const talkKeys = talkApp.keys && typeof talkApp.keys === "object" && !Array.isArray(talkApp.keys) ? talkApp.keys : {};
+        await tx.app.update({ where: { slug: "nextcloudtalk" }, data: { enabled: true, keys: { ...talkKeys, nextcloudTalkHost: talkUrl, nextcloudTalkPattern: talkPattern } } });
+        const existingTalkCredentials = await tx.credential.findMany({ where: { userId: user.id, type: "nextcloudtalk_video", appId: "nextcloudtalk" }, orderBy: { id: "asc" }, select: { id: true } });
+        if (existingTalkCredentials.length) {
+          talkCredentialId = existingTalkCredentials[0].id;
+          await tx.credential.update({ where: { id: talkCredentialId }, data: { key: talkEncryptedKey, encryptedKey: null, invalid: false, type: "nextcloudtalk_video", appId: "nextcloudtalk" } });
+        } else {
+          const created = await tx.credential.create({ data: { type: "nextcloudtalk_video", key: talkEncryptedKey, encryptedKey: null, userId: user.id, appId: "nextcloudtalk", invalid: false }, select: { id: true } });
+          talkCredentialId = created.id;
+        }
+      }
+      if ((await tx.eventType.count({ where: { userId: user.id } })) === 0) {
+        const locations = inputLocation ? [{ type: inputLocation }] : talkReady && talkCredentialId ? [{ type: "integrations:nextcloudtalk_conferencing", credentialId: talkCredentialId }] : jitsiConnect ? [{ type: "integrations:jitsi" }] : process.env.DAILY_API_KEY ? [{ type: "integrations:daily" }] : [];
+        const defaults = [{ title: "15 min meeting", slug: "15min", length: 15 }, { title: "30 min meeting", slug: "30min", length: 30 }, { title: "Secret meeting", slug: "secret", length: 15, hidden: true }];
+        for (const eventType of defaults) await tx.eventType.create({ data: { ...eventType, userId: user.id, users: { connect: { id: user.id } }, locations } });
+      }
+      if (inputDefaultApp) {
+        if (inputDefaultApp !== "daily-video" || !process.env.DAILY_API_KEY) {
+          console.warn("Skipping default conferencing app; only daily-video with DAILY_API_KEY is auto-supported");
+        } else {
+          const metadata = user.metadata && typeof user.metadata === "object" && !Array.isArray(user.metadata) ? user.metadata : {};
+          await tx.user.update({ where: { id: user.id }, data: { metadata: { ...metadata, defaultConferencingApp: { appSlug: "daily-video", appLink: "" } } } });
+        }
+      }
+      if (jitsiConnect) {
+        const jitsiApp = await tx.app.findUnique({ where: { slug: "jitsi" }, select: { enabled: true, keys: true } });
+        if (!jitsiApp) fail("jitsi app is not seeded");
+        const jitsiKeys = jitsiApp.keys && typeof jitsiApp.keys === "object" && !Array.isArray(jitsiApp.keys) ? jitsiApp.keys : {};
+        await tx.app.update({ where: { slug: "jitsi" }, data: { enabled: true, keys: { ...jitsiKeys, jitsiHost: jitsiUrl, jitsiPathPattern } } });
+        let jitsiCredential = await tx.credential.findFirst({ where: { userId: user.id, type: "jitsi_video" }, select: { id: true } });
+        if (!jitsiCredential) jitsiCredential = await tx.credential.create({ data: { type: "jitsi_video", appId: "jitsi", key: {}, userId: user.id, invalid: false }, select: { id: true } });
+        jitsi = { credentialId: jitsiCredential.id, host: jitsiUrl, pathPattern: jitsiPathPattern };
+      }
+      return { id: user.id, username: user.username, email: user.email, role: user.role, scheduleId: schedule.id };
+    });
+    let caldav = null;
+    let caldavError = inputNcConfigError || null;
+    if (inputNcConnect === "true") {
+      caldavError = null;
+      try {
+        const encryptionKey = process.env.CALENDSO_ENCRYPTION_KEY || "";
+        if (!encryptionKey) throw new Error("CALENDSO_ENCRYPTION_KEY is not set");
+        const ncUrl = (inputNcUrl || "").trim();
+        let parsedUrl;
+        try { parsedUrl = new URL(ncUrl); } catch { throw new Error("invalid nextcloud url"); }
+        if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") throw new Error("nextcloud url must be http or https");
+        const ncUsername = (inputNcUsername || "").trim();
+        if (!ncUsername) throw new Error("nextcloud username is empty");
+        if (!inputNcPassword) throw new Error("nextcloud app password is empty");
+        const encryptedKey = symmetricEncrypt(JSON.stringify({ username: ncUsername, password: inputNcPassword, url: ncUrl }), encryptionKey);
+        const { BuildCalendarService } = require("@calcom/app-store/caldavcalendar/lib");
+        const service = BuildCalendarService({ id: 0, key: encryptedKey, type: "caldav_calendar", appId: "caldav-calendar", userId: result.id, user: { email } });
+        const calendars = await service.listCalendars();
+        if (!calendars.length) throw new Error("no VEVENT calendars found");
+        const wanted = (inputNcCalendar || "Personal").trim() || "Personal";
+        const byUrl = calendars.find((c) => c.externalId === wanted);
+        const byName = calendars.find((c) => (c.name || "").toLowerCase() === wanted.toLowerCase());
+        const byPersonal = calendars.find((c) => { try { return /\/personal\/?$/i.test(new URL(c.externalId).pathname); } catch { return false; } });
+        const calendar = byUrl || byName || (wanted.toLowerCase() === "personal" ? byPersonal : undefined);
+        if (!calendar) throw new Error('calendar "' + wanted + '" not found; available: ' + calendars.map((c) => c.name || c.externalId).join(", "));
+        const normalizedUrl = ncUrl.replace(/\/+$/, "");
+        caldav = await prisma.$transaction(async (tx) => {
+          const app = await tx.app.findUnique({ where: { slug: "caldav-calendar" }, select: { enabled: true } });
+          if (!app) throw new Error("caldav-calendar app is not seeded");
+          if (!app.enabled) await tx.app.update({ where: { slug: "caldav-calendar" }, data: { enabled: true } });
+          const existingCredentials = await tx.credential.findMany({ where: { userId: result.id, type: "caldav_calendar" }, select: { id: true, key: true } });
+          let credentialId = null;
+          for (const credential of existingCredentials) {
+            if (typeof credential.key !== "string") continue;
+            try {
+              const data = JSON.parse(symmetricDecrypt(credential.key, encryptionKey));
+              if (typeof data?.url === "string" && data.url.replace(/\/+$/, "") === normalizedUrl) { credentialId = credential.id; break; }
+            } catch {}
+          }
+          if (credentialId) {
+            await tx.credential.update({ where: { id: credentialId }, data: { key: encryptedKey, encryptedKey: null, appId: "caldav-calendar", type: "caldav_calendar", invalid: false } });
+          } else {
+            const created = await tx.credential.create({ data: { type: "caldav_calendar", key: encryptedKey, encryptedKey: null, userId: result.id, appId: "caldav-calendar", invalid: false } });
+            credentialId = created.id;
+          }
+          const existingSelection = await tx.selectedCalendar.findFirst({ where: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, eventTypeId: null }, select: { id: true } });
+          if (existingSelection) {
+            await tx.selectedCalendar.update({ where: { id: existingSelection.id }, data: { credentialId } });
+          } else {
+            await tx.selectedCalendar.create({ data: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, credentialId } });
+          }
+          await tx.destinationCalendar.upsert({
+            where: { userId: result.id },
+            update: { integration: "caldav_calendar", externalId: calendar.externalId, primaryEmail: null, credentialId, delegationCredentialId: null },
+            create: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, primaryEmail: null, credentialId },
+          });
+          return { credentialId, calendar: calendar.name || calendar.externalId, externalId: calendar.externalId, selected: true, destination: true };
+        });
+      } catch (error) {
+        caldavError = error instanceof Error ? error.message : String(error);
+        console.warn("caldav integration skipped: " + caldavError);
+      }
+    }
+    const nextcloudTalk = talkCredentialId ? { credentialId: talkCredentialId, host: talkUrl, pattern: talkPattern } : null;
+    console.log(JSON.stringify({ ...result, jitsi, nextcloudTalk, nextcloudTalkError: talkError, caldav, caldavError }));
+  } catch (error) {
+    console.error("provision failed: " + (error instanceof Error ? error.message : String(error)));
+    process.exitCode = 1;
+  } finally {
+    await prisma.$disconnect();
+  }
+})();
+NODE
+  printf '%s' "$payload" | docker exec -i "caldiy-app" npx ts-node --transpile-only -e "$js"
+}
+
+function performUpdateCalDiy()
+{
+  perform_stack_name=caldiy
+  prepPerformUpdate
+  if [ $? -ne 0 ]; then return 1; fi
+  # The current version is included as a placeholder for when the next version arrives.
+  case "$perform_stack_ver" in
+    1)
+      newVer=v1
+      curImageList=mirror.gcr.io/postgres:17.6,ghcr.io/homeserverhq/cal.diy-app:v6.2.0.1,ghcr.io/homeserverhq/cal.diy-api:v6.2.0.1,mirror.gcr.io/valkey/valkey:alpine3.23
+      image_update_map[0]="mirror.gcr.io/postgres:17.6,mirror.gcr.io/postgres:17.6"
+      image_update_map[1]="ghcr.io/homeserverhq/cal.diy-app:v6.2.0.1,ghcr.io/homeserverhq/cal.diy-app:v6.2.0.1"
+      image_update_map[2]="ghcr.io/homeserverhq/cal.diy-api:v6.2.0.1,ghcr.io/homeserverhq/cal.diy-api:v6.2.0.1"
+      image_update_map[3]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
     ;;
     *)
       is_upgrade_error=true
@@ -133761,7 +134817,7 @@ EOFMT
 TZ=\${PORTAINER_TZ}
 LOGIN=$DBGATE_ADMIN_USERNAME
 PASSWORD=$DBGATE_ADMIN_PASSWORD
-CONNECTIONS=ActivePieces,Adminer,Automatisch,Budibase,Calcom,Discourse,Dolibarr,EasyAppointments,EspoCRM,Firefly,FrappeHR,FreshRSS,Ghost,Gitea,Gitlab,Guacamole,HomeAssistant,Huginn,Immich,Invidious,InvoiceNinja,InvoiceShelf,Kanboard,Keila,KillBill,KillBillAPI,Langfuse,Linkwarden,Mastodon,Matomo,Matrix,Mealie,MeshCentral,Metabase,MindsDB,MintHCM,n8n,Nextcloud,Odoo,Ombi,OpenProject,Paperless,Pastefy,PeerTube,Penpot,PhotoPrism,Piped,Pixelfed,Rallly,Revolt,Shlink,SpeedtestTrackerLocal,SpeedtestTrackerVPN,StandardNotes,Twenty,Vaultwarden,Wallabag,Wekan,Wikijs,WordPress,Yamtrack,Zammad,Zulip,Taiga,OpenSign,DocuSeal,ControlR,Akaunting,Axelor,Langflow,Firecrawl,LibreChat,OpenWebUI,Khoj,LobeChat,RAGFlow,Dify,MindsDB,WaterCrawl,Flowise,NocoDB,Ente,Morphic,DocsGPT,Memos,Speakr,Monica,AFFiNE,Joplin,Superset,LiteLLM,Langfuse,Skyvern,Wger,WorkoutCool,SuiteCRM,HedgeDoc,BasicMemory,Cognee,LightRAG,mdCollab,SecretSanta
+CONNECTIONS=ActivePieces,Adminer,Automatisch,Budibase,Calcom,Discourse,Dolibarr,EasyAppointments,EspoCRM,Firefly,FrappeHR,FreshRSS,Ghost,Gitea,Gitlab,Guacamole,HomeAssistant,Huginn,Immich,Invidious,InvoiceNinja,InvoiceShelf,Kanboard,Keila,KillBill,KillBillAPI,Langfuse,Linkwarden,Mastodon,Matomo,Matrix,Mealie,MeshCentral,Metabase,MindsDB,MintHCM,n8n,Nextcloud,Odoo,Ombi,OpenProject,Paperless,Pastefy,PeerTube,Penpot,PhotoPrism,Piped,Pixelfed,Rallly,Revolt,Shlink,SpeedtestTrackerLocal,SpeedtestTrackerVPN,StandardNotes,Twenty,Vaultwarden,Wallabag,Wekan,Wikijs,WordPress,Yamtrack,Zammad,Zulip,Taiga,OpenSign,DocuSeal,ControlR,Akaunting,Axelor,Langflow,Firecrawl,LibreChat,OpenWebUI,Khoj,LobeChat,RAGFlow,Dify,MindsDB,WaterCrawl,Flowise,NocoDB,Ente,Morphic,DocsGPT,Memos,Speakr,Monica,AFFiNE,Joplin,Superset,LiteLLM,Langfuse,Skyvern,Wger,WorkoutCool,SuiteCRM,HedgeDoc,BasicMemory,Cognee,LightRAG,mdCollab,SecretSanta,CalDiy
 LABEL_ActivePieces=ActivePieces
 ENGINE_ActivePieces=postgres@dbgate-plugin-postgres
 SERVER_ActivePieces=activepieces-db
@@ -134462,6 +135518,13 @@ DATABASE_SecretSanta=SECRETSANTA_DATABASE_NAME
 USER_SecretSanta=SECRETSANTA_DATABASE_USER
 PASSWORD_SecretSanta=SECRETSANTA_DATABASE_USER_PASSWORD
 PORT_SecretSanta=5432
+LABEL_CalDiy=CalDiy
+ENGINE_CalDiy=postgres@dbgate-plugin-postgres
+SERVER_CalDiy=caldiy-db
+DATABASE_CalDiy=CALDIY_DATABASE_NAME
+USER_CalDiy=CALDIY_DATABASE_USER
+PASSWORD_CalDiy=CALDIY_DATABASE_USER_PASSWORD
+PORT_CalDiy=5432
 EOFMT
 #DBGATE_OUTPUT_CONFIG_ENV_END
 }
@@ -135385,6 +136448,14 @@ SQLPAD_CONNECTIONS__secretsanta__username=$SECRETSANTA_DATABASE_USER
 SQLPAD_CONNECTIONS__secretsanta__password=$SECRETSANTA_DATABASE_USER_PASSWORD
 SQLPAD_CONNECTIONS__secretsanta__multiStatementTransactionEnabled='false'
 SQLPAD_CONNECTIONS__secretsanta__idleTimeoutSeconds=900
+SQLPAD_CONNECTIONS__caldiy__name=CalDiy
+SQLPAD_CONNECTIONS__caldiy__driver=postgres
+SQLPAD_CONNECTIONS__caldiy__host=caldiy-db
+SQLPAD_CONNECTIONS__caldiy__database=$CALDIY_DATABASE_NAME
+SQLPAD_CONNECTIONS__caldiy__username=$CALDIY_DATABASE_USER
+SQLPAD_CONNECTIONS__caldiy__password=$CALDIY_DATABASE_USER_PASSWORD
+SQLPAD_CONNECTIONS__caldiy__multiStatementTransactionEnabled='false'
+SQLPAD_CONNECTIONS__caldiy__idleTimeoutSeconds=900
 EOFSP
 #SQLPAD_OUTPUT_CONFIG_ENV_END
 }
