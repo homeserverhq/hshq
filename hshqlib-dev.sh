@@ -5773,7 +5773,7 @@ function prepSvcsHostedVPN()
   updateSvcsIPChanges
   set +e
   if ! [ -z "$RELAYSERVER_WG_SV_IP" ]; then
-    docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 1 --value='${RELAYSERVER_WG_SV_IP}/32'
+    docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 1 --value=${RELAYSERVER_WG_SV_IP}/32
   fi
   echo "Updating IP tables..."
   checkUpdateAllIPTables prepSvcsHostedVPN
@@ -24908,9 +24908,9 @@ EOFSC
     updateConfigVar NEXTCLOUD_ADMIN_APP_PASSWORD "$NEXTCLOUD_ADMIN_APP_PASSWORD"
   fi
   docker exec -u www-data nextcloud-app php occ config:system:delete trusted_proxies
-  docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 0 --value='$DOCKER_NETWORK_RESERVED_RANGE'
+  docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 0 --value=$DOCKER_NETWORK_RESERVED_RANGE
   if ! [ -z "$RELAYSERVER_WG_SV_IP" ]; then
-    docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 1 --value='${RELAYSERVER_WG_SV_IP}/32'
+    docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 1 --value=${RELAYSERVER_WG_SV_IP}/32
   fi
 }
 
@@ -53751,9 +53751,9 @@ function installNextcloud()
   docker exec -u www-data nextcloud-app php occ config:system:set enabledPreviewProviders 0 --value="OC\\Preview\\Imaginary"
   docker exec -u www-data nextcloud-app php occ config:system:set preview_imaginary_url --value="http://nextcloud-imaginary:$NEXTCLOUD_IMAGINARY_PORT"
   docker exec -u www-data nextcloud-app php occ config:system:delete trusted_proxies
-  docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 0 --value='$DOCKER_NETWORK_RESERVED_RANGE'
+  docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 0 --value=$DOCKER_NETWORK_RESERVED_RANGE
   if ! [ -z "$RELAYSERVER_WG_SV_IP" ]; then
-    docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 1 --value='${RELAYSERVER_WG_SV_IP}/32'
+    docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 1 --value=${RELAYSERVER_WG_SV_IP}/32
   fi
   docker exec -u www-data nextcloud-app php occ --no-warnings app:install notify_push
   docker exec -u www-data nextcloud-app php occ --no-warnings app:enable notify_push
@@ -124312,7 +124312,7 @@ function installHaloSpeak()
   initServicesCredentials
   set +e
   outputConfigHaloSpeak
-  installStack halospeak halospeak-app "" $HOME/halospeak.env
+  installStack halospeak halospeak-app "" $HOME/halospeak.env 3
   retVal=$?
   if [ $retVal -ne 0 ]; then
     return $retVal
