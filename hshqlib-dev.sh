@@ -123274,6 +123274,8 @@ SecRule SERVER_NAME "@rx ^($SUB_INSANELYFASTWHISPER_API|$SUB_INSANELYFASTWHISPER
 
 SecRule SERVER_NAME "@rx ^$SUB_LITELLM_APP\." "id:9101700,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:json.litellm_params.api_base,ctl:ruleRemoveTargetById=932260;ARGS:/^json\.object_permission\.mcp_tool_permissions\./"
 
+SecRule SERVER_NAME "@rx ^$SUB_LITELLM_APP\." "id:9101701,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
+
 SecRule SERVER_NAME "@rx ^($SUB_WHITEBOARDRT_WEB|$SUB_WHITEBOARDRT_AGENT)\." "id:9101800,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
 
 SecRule SERVER_NAME "@rx ^($SUB_HALOSPEAK_API|$SUB_HALOSPEAK_APP)\." "id:9101900,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:/^json\.data\./"
@@ -123343,10 +123345,6 @@ whitelist:
       evt.Meta.target_fqdn == '$SUB_WORDPRESS.$HOMESERVER_DOMAIN' &&
       evt.Meta.http_status in ['404', '403'] &&
       evt.Meta.http_path matches '^/(wp-json|wp-admin)'
-    - >-
-      (evt.Meta.target_fqdn startsWith '$SUB_LITELLM_APP.$HOMESERVER_DOMAIN' ||
-       evt.Meta.target_fqdn startsWith '$SUB_OPENWEBUI_APP.$HOMESERVER_DOMAIN') &&
-      evt.Meta.http_status in ['401', '403']
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/crowdsec/notifications/email.yaml
 type: email
