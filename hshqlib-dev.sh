@@ -24912,6 +24912,7 @@ EOFSC
   if ! [ -z "$RELAYSERVER_WG_SV_IP" ]; then
     docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 1 --value=${RELAYSERVER_WG_SV_IP}/32
   fi
+  docker exec -u www-data nextcloud-app php occ --no-warnings config:system:set serverid --value=1
 }
 
 function getNextHSVPNRoutingTable()
@@ -53962,6 +53963,7 @@ function installNextcloud()
     sudo rm -f $HOME/nc_apps.tar.gz
     sudo rm -fr $HOME/custom_apps
   fi
+  docker exec -u www-data nextcloud-app php occ --no-warnings config:system:set serverid --value=1
   docker exec -u www-data nextcloud-app php occ --no-warnings config:system:set default_phone_region --type string --value="$DEFAULT_PHONE_REGION"
   docker exec -u www-data nextcloud-app php occ --no-warnings config:system:set allow_local_remote_servers --value=true
   docker exec -u www-data nextcloud-app php occ --no-warnings app:install calendar
@@ -54111,11 +54113,6 @@ function installNextcloud()
     return 5
   fi
   set +e
-  echo "post_max_size=16G" | sudo tee -a $HSHQ_STACKS_DIR/nextcloud/app/.user.ini
-  echo "upload_max_filesize=16G" | sudo tee -a $HSHQ_STACKS_DIR/nextcloud/app/.user.ini
-  echo "memory_limit=2G" | sudo tee -a $HSHQ_STACKS_DIR/nextcloud/app/.user.ini
-  echo "max_input_time=3600" | sudo tee -a $HSHQ_STACKS_DIR/nextcloud/app/.user.ini
-  echo "max_execution_time=3600" | sudo tee -a $HSHQ_STACKS_DIR/nextcloud/app/.user.ini
   #sudo sed -i "s/'overwrite.cli.url'.*/'overwrite.cli.url' => 'https:\/\/$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN',/" $HSHQ_STACKS_DIR/nextcloud/app/config/config.php
   sudo sed -i "/overwriteprotocol.*/a\  'forwarded_for_headers' => ['HTTP_X_FORWARDED_FOR', 'HTTP_X_FORWARDED_PROTO', 'HTTP_X_REAL_IP']," $HSHQ_STACKS_DIR/nextcloud/app/config/config.php
   installStack nextcloud nextcloud-app "ready to handle connections" $HOME/nextcloud.env
@@ -54591,6 +54588,14 @@ networks:
       driver: default
 
 EOFNC
+  cat <<EOFLC > $HSHQ_STACKS_DIR/nextcloud/custom.ini
+post_max_size=16G
+upload_max_filesize=16G
+memory_limit=2G
+max_input_time=3600
+max_execution_time=3600
+EOFLC
+  chmod 644 $HSHQ_STACKS_DIR/nextcloud/custom.ini
   outputComposeNextcloud
   outputMCPConfigNextcloud
   cat <<EOFNC > $HOME/nextcloud.env
@@ -54682,6 +54687,7 @@ services:
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/ldap-app.conf:/etc/openldap/ldap.conf
       - \${PORTAINER_HSHQ_STACKS_DIR}/shared:/shared
       - v-nextcloud-data:/var/www/html
+      - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/custom.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
     environment:
       - OVERWRITEHOST=$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN
       - OVERWRITECLIURL=https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN
@@ -54715,6 +54721,7 @@ services:
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/ldap-cron.conf:/etc/openldap/ldap.conf
       - \${PORTAINER_HSHQ_STACKS_DIR}/shared:/shared
       - v-nextcloud-data:/var/www/html
+      - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/custom.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
 
   nextcloud-push:
     image: $(getScriptImageByContainerName nextcloud-push)
@@ -54741,6 +54748,7 @@ services:
       - \${PORTAINER_HSHQ_SSL_DIR}/nextcloud-push.key:/opt/ssl/nextcloud-push.key
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/ldap-push.conf:/etc/openldap/ldap.conf
       - v-nextcloud-data:/var/www/html
+      - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/custom.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
     environment:
       - PORT=$NEXTCLOUD_PUSH_PORT
       - NEXTCLOUD_URL=http://nextcloud-web
@@ -55509,6 +55517,7 @@ function performUpdateNextcloud()
       image_update_map[7]="ghcr.io/nextcloud/nextcloud-appapi-harp:v0.4.2,ghcr.io/nextcloud/nextcloud-appapi-harp:v0.4.2"
       image_update_map[8]="ghcr.io/homeserverhq/nextcloud-mcp:v2,ghcr.io/homeserverhq/nextcloud-mcp:v2"
     ;;
+    # Don't forget to output compose and fix the .user.ini mount issue
     *)
       is_upgrade_error=true
       perform_update_report="ERROR ($perform_stack_name): Unknown version (v$perform_stack_ver)"
@@ -55722,6 +55731,7 @@ services:
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/ldap-app.conf:/etc/openldap/ldap.conf
       - \${PORTAINER_HSHQ_STACKS_DIR}/shared:/shared
       - v-nextcloud-data:/var/www/html
+      - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/custom.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
     environment:
       - OVERWRITEHOST=$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN
       - OVERWRITECLIURL=https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN
@@ -55755,6 +55765,7 @@ services:
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/ldap-cron.conf:/etc/openldap/ldap.conf
       - \${PORTAINER_HSHQ_STACKS_DIR}/shared:/shared
       - v-nextcloud-data:/var/www/html
+      - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/custom.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
 
   nextcloud-push:
     image: mirror.gcr.io/nextcloud:33.0.2-fpm-alpine
@@ -55781,6 +55792,7 @@ services:
       - \${PORTAINER_HSHQ_SSL_DIR}/nextcloud-push.key:/opt/ssl/nextcloud-push.key
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/ldap-push.conf:/etc/openldap/ldap.conf
       - v-nextcloud-data:/var/www/html
+      - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/custom.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
     environment:
       - PORT=$NEXTCLOUD_PUSH_PORT
       - NEXTCLOUD_URL=http://nextcloud-web
@@ -125994,8 +126006,8 @@ function outputAllScriptServerScripts()
   hs_new_decrypt_password_prompt="Getting new config decrypt password..."
   hs_confirm_decrypt_password_prompt="Confirming new config decrypt password..."
   password_regex="^[a-zA-Z0-9(~!@#%^&*_+=<>?.,)-]+$"
-  password_regex_w_min8="^(?=.*[A-Z])(?=.*[a-z])(?=.*\d)[a-zA-Z0-9()~!@#%^&*_+=<>?.,-]{8,}$"
-  password_regex_w_min16="^(?=.*[A-Z])(?=.*[a-z])(?=.*\d)[a-zA-Z0-9()~!@#%^&*_+=<>?.,-]{16,}$"
+  password_regex_w_min8="^(?=.*[A-Z])(?=.*[a-z])(?=.*\\d)[a-zA-Z0-9()~!@#%^&*_+=<>?.,-]{8,}$"
+  password_regex_w_min16="^(?=.*[A-Z])(?=.*[a-z])(?=.*\\d)[a-zA-Z0-9()~!@#%^&*_+=<>?.,-]{16,}$"
   password_text_description_w_min8="Must be upper/lower letters, numbers, and/or ()~!@#%^&*_+=<>?.,- (>=8 chars)"
   password_text_description_w_min16="Must be upper/lower letters, numbers, and/or ()~!@#%^&*_+=<>?.,- (>=16 chars)"
   password_min_len=8
