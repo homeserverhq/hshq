@@ -116208,6 +116208,7 @@ litellm_settings:
     password: os.environ/LITELLM_REDIS_PASSWORD
     port: os.environ/REDIS_PORT
     supported_call_types: []
+  ssl_verify: /etc/ssl/certs/ca-certificates.crt
 router_settings:
   routing_strategy: usage-based-routing-v2
   redis_host: os.environ/REDIS_HOST
@@ -116252,6 +116253,8 @@ UI_USERNAME=$LITELLM_ADMIN_USERNAME
 UI_PASSWORD=$LITELLM_ADMIN_PASSWORD
 OLLAMA_API_BASE=http://ollama-server:11434
 LITELLM_LOCAL_MODEL_COST_MAP=True
+LLM_MODELS_BASE=http://changeme:80/v1
+LLM_MODELS_API_KEY=abcd
 EOFMT
 }
 
