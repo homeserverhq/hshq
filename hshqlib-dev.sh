@@ -11193,7 +11193,7 @@ function connectVPN()
   fi
   updateSvcsIPChanges
   # Add new Caddy container.
-  installCaddy "$ifaceName" "$primary_string" "$ifaceName" "$client_ip" "$ca_abbrev" "$ca_url" "$ca_subdomain" "$ca_ip" "$rs_vpn_ip"
+  installCaddy "$ifaceName" "$primary_string" "$ifaceName" "$client_ip" "$ca_abbrev" "$ca_url" "$ca_subdomain" "$ca_ip" "$rs_vpn_ip" na na
   if [ $is_primary = 1 ] && [ "$PRIMARY_VPN_SETUP_TYPE" = "join" ]; then
     updateMailuStackRelayHost
   fi
@@ -24904,7 +24904,7 @@ EOFFP
 EOFSC
   docker ps | grep -q nextcloud-app > /dev/null 2>&1
   if [ $? -eq 0 ] && [ -z "$NEXTCLOUD_ADMIN_APP_PASSWORD" ]; then
-    NEXTCLOUD_ADMIN_APP_PASSWORD=$(docker exec -u www-data nextcloud-app sh -c "export NC_PASS=$NEXTCLOUD_ADMIN_PASSWORD && php occ user:auth-tokens:add --name="HSHQ" --password-from-env $NEXTCLOUD_ADMIN_USERNAME | tail -n 1")
+    NEXTCLOUD_ADMIN_APP_PASSWORD=$(docker exec -u www-data -e NC_PASS="$NEXTCLOUD_ADMIN_PASSWORD" nextcloud-app php occ user:auth-tokens:add --name="HSHQ" --password-from-env "$NEXTCLOUD_ADMIN_USERNAME" | tail -n 1)
     updateConfigVar NEXTCLOUD_ADMIN_APP_PASSWORD "$NEXTCLOUD_ADMIN_APP_PASSWORD"
   fi
   docker exec -u www-data nextcloud-app php occ config:system:delete trusted_proxies
@@ -30817,6 +30817,10 @@ function addPrimaryUser()
     newuser_ragflow_api_key="$RAGFLOW_TEAM_API_KEY"
   fi
   set +e
+  if [ $(checkValidPassword "$addPUPassword" 8) = "false" ]; then
+    echo "Could not add user, password must have at least 8 characters and include upper, lower, and a digit."
+    return 1
+  fi
   newuser_mailu_app_password=abcd
   newuser_nextcloud_app_password=abcd
   newuser_paperless_apitoken=abcd
@@ -30922,7 +30926,7 @@ EOFAU
   newuser_mealie_api_key=$(addPrimaryUserMealie "$addPUUID" "${addPUFirstName} ${addPULastName}" $addPUEmailAddress false)
   newuser_presenton_api_key=$(addPrimaryUserPresenton "$addPUUID" "$addPUPassword")
   newuser_twenty_api_key=$(addPrimaryUserTwenty "$addPUUID" "$addPUEmailAddress" "$addPUPassword" "$addPUFirstName" "$addPULastName" "$newuser_mailu_app_password" "$newuser_nextcloud_app_password")
-  provisionUserCalDiy "$addPUUID" "$addPUEmailAddress" "$addPUPassword" "${addPUFirstName} ${addPULastName}" false "$addPUUID" "$newuser_nextcloud_app_password"
+  addPrimaryUserCalDiy "$addPUUID" "$addPUEmailAddress" "$addPUPassword" "${addPUFirstName} ${addPULastName}" false "$addPUUID" "$newuser_nextcloud_app_password"
   if ! [ "$addPUIsLDAPAdmin" = "true" ]; then
     newuser_ragflow_api_key=$(addPrimaryUserRAGFlow "$addPUEmailAddress" "$addPUFirstName $addPULastName" "$addPUPassword")
   fi
@@ -30984,7 +30988,7 @@ EOFIM
   fi
   if ! [ "$addPUIsLDAPAdmin" = "true" ]; then
     echo "Sending Vaultwarden template to ${addPUUID}@${HOMESERVER_DOMAIN}..."
-    emailUserVaultwardenCredentials "$addPUUID" "$addPUEmailAddress"
+    emailUserVaultwardenCredentials "$addPUUID" "$addPUEmailAddress" "$addPUPassword"
   fi
   echo "Primary user succesfully added!"
 }
@@ -31068,7 +31072,7 @@ function addPrimaryUserNextcloud()
   fi
   docker exec -u www-data nextcloud-app php occ mail:account:create "$addUserNext_uid" "$addUserNext_proper" "$addUserNext_email" "mailu-front" 993 ssl "$addUserNext_email" "$addUserNext_emailpw" "mailu-front" 465 ssl "$addUserNext_email" "$addUserNext_emailpw" > /dev/null 2>&1
   docker exec -u www-data nextcloud-app php occ mail:repair:tags > /dev/null 2>&1
-  newuser_nextcloud_app_password=$(docker exec -u www-data nextcloud-app sh -c "export NC_PASS=$addUserNext_password && php occ user:auth-tokens:add --name="HSHQ" --password-from-env $addUserNext_uid | tail -n 1")
+  newuser_nextcloud_app_password=$(docker exec -u www-data -e NC_PASS="$addUserNext_password" nextcloud-app php occ user:auth-tokens:add --name="HSHQ" --password-from-env "$addUserNext_uid" | tail -n 1)
 }
 
 function addPrimaryUserPaperless()
@@ -31840,6 +31844,309 @@ function addPrimaryUserRAGFlow()
     echo "WARN: RAGFlow team not configured; user key created without team access" >&2
   fi
   printf '%s\n' "$newuser_ragflow_api_key"
+}
+
+function addPrimaryUserCalDiy()
+{
+  set +e
+  docker ps | grep -q caldiy-app > /dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    return
+  fi
+  local container username email password admin name timezone default_location default_conferencing_app nextcloud_username nextcloud_app_password nextcloud_url nextcloud_calendar connect_caldav nextcloud_config_error jitsi_url jitsi_path_pattern connect_jitsi talk_host talk_username talk_app_password talk_pattern connect_talk talk_config_error payload js status i
+  username="${1:-}"
+  email="${2:-}"
+  password="${3:-}"
+  name="${4:-}"
+  admin="${5:-false}"
+  nextcloud_username="${6:-}"
+  nextcloud_app_password="${7:-}"
+  nexcloud_host="https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN"
+  nextcloud_url="${nexcloud_host}/remote.php/dav"
+  nextcloud_calendar="Personal"
+  timezone="$TZ"
+  default_location=""
+  default_conferencing_app=""
+  jitsi_url="https://$SUB_JITSI.$HOMESERVER_DOMAIN"
+  jitsi_path_pattern="caldiy-{uuid}"
+  talk_host="${nexcloud_host}"
+  talk_username="$nextcloud_username"
+  talk_app_password="$nextcloud_app_password"
+  talk_pattern="caldiy-{uuid}"
+  if [ -n "$jitsi_url" ]; then
+    while [ "${jitsi_url%/}" != "$jitsi_url" ]; do jitsi_url="${jitsi_url%/}"; done
+    case "$jitsi_url" in
+      http://*|https://*) connect_jitsi=true ;;
+      *) echo "CALDIY_JITSI_URL must start with http:// or https://" >&2; return 2 ;;
+    esac
+  else
+    connect_jitsi=false
+  fi
+  docker ps | grep -q nextcloud-app > /dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    nextcloud_username=""
+    nextcloud_app_password=""
+  fi
+  talk_config_error=""
+  if [ -n "$talk_host" ]; then
+    while [ "${talk_host%/}" != "$talk_host" ]; do talk_host="${talk_host%/}"; done
+    case "$talk_host" in
+      http://*|https://*) ;;
+      *) echo "CALDIY_NEXTCLOUD_TALK_HOST must start with http:// or https://" >&2; return 2 ;;
+    esac
+    if [ -z "$talk_username" ] || [ -z "$talk_app_password" ]; then
+      connect_talk=false
+      talk_config_error="nextcloud talk username and app password must both be provided; skipping nextcloud talk integration"
+      echo "$talk_config_error" >&2
+    else
+      connect_talk=true
+    fi
+  else
+    connect_talk=false
+  fi
+  if [ -z "$username" ] || [ -z "$email" ] || [ -z "$password" ]; then
+    echo "usage: caldiy_provision_user <username> <email> <password> <admin:true|false> [name] [timezone] [nextcloud_username] [nextcloud_app_password] [nextcloud_url] [nextcloud_calendar]" >&2
+    return 2
+  fi
+  admin=$(printf '%s' "$admin" | tr '[:upper:]' '[:lower:]')
+  case "$admin" in
+    true|1|yes|admin) admin=true ;;
+    false|0|no|user) admin=false ;;
+    *) echo "admin must be true or false" >&2; return 2 ;;
+  esac
+  nextcloud_config_error=""
+  if [ -n "$nextcloud_username" ] && [ -n "$nextcloud_app_password" ]; then
+    connect_caldav=true
+  elif [ -n "$nextcloud_username" ] || [ -n "$nextcloud_app_password" ]; then
+    connect_caldav=false
+    nextcloud_config_error="nextcloud username and app password must both be provided; skipping caldav integration"
+    echo "$nextcloud_config_error" >&2
+  else
+    connect_caldav=false
+  fi
+  for i in $(seq 1 60); do
+    status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "caldiy-app" 2>/dev/null || true)
+    if [ "$status" = "healthy" ] || [ "$status" = "running" ]; then break; fi
+    sleep 2
+  done
+  if [ "$status" != "healthy" ] && [ "$status" != "running" ]; then
+    echo "container caldiy-app is not running" >&2
+    return 1
+  fi
+  if [ -z "$timezone" ]; then
+    timezone=$(docker exec "caldiy-app" printenv TZ 2>/dev/null || true)
+  fi
+  timezone="${timezone:-UTC}"
+  payload=$(printf '%s\0' "$username" "$email" "$password" "$admin" "$name" "$timezone" "$default_location" "$default_conferencing_app" "$nextcloud_username" "$nextcloud_app_password" "$nextcloud_url" "$nextcloud_calendar" "$connect_caldav" "$nextcloud_config_error" "$jitsi_url" "$jitsi_path_pattern" "$connect_jitsi" "$talk_host" "$talk_username" "$talk_app_password" "$talk_pattern" "$connect_talk" "$talk_config_error" | base64 | tr -d '\n')
+  read -r -d '' js <<'NODE' || true
+const { prisma } = require("@calcom/prisma");
+const bcrypt = require("bcryptjs");
+const { symmetricEncrypt, symmetricDecrypt } = require("@calcom/lib/crypto");
+const raw = Buffer.from(require("fs").readFileSync(0, "utf8"), "base64").toString("utf8");
+const [inputUsername, inputEmail, inputPassword, inputAdmin, inputName, inputTimeZone, inputLocation, inputDefaultApp, inputNcUsername, inputNcPassword, inputNcUrl, inputNcCalendar, inputNcConnect, inputNcConfigError, inputJitsiUrl, inputJitsiPathPattern, inputJitsiConnect, inputTalkHost, inputTalkUsername, inputTalkPassword, inputTalkPattern, inputTalkConnect, inputTalkConfigError] = raw.split("\0");
+const admin = inputAdmin === "true";
+const email = inputEmail.trim().toLowerCase();
+const slugify = (value) => value.toLowerCase().trim().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^.\p{L}\p{N}\p{Zs}]+/gu, "-").replace(/[\s_#]+/g, "-").replace(/^-+/, "").replace(/\.{2,}/g, ".").replace(/^\.+/, "").replace(/-+/g, "-").replace(/-+$/, "").replace(/\.*$/, "");
+const username = slugify(inputUsername);
+const reserved = new Set(["admin", "api", "apps", "auth", "availability", "bookings", "d", "embed", "enterprise", "event-types", "getting-started", "icons", "login", "logout", "maintenance", "more", "onboarding", "org", "payment", "refer", "reschedule", "settings", "signup", "team", "upgrade", "video"]);
+const timeZone = inputTimeZone || process.env.TZ || "UTC";
+const name = (inputName || "").trim() || username.split(/[-_.]+/).filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+const passwordOk = (value, strict) => value.length >= (strict ? 15 : 7) && /[a-z]/.test(value) && /[A-Z]/.test(value) && /\d/.test(value);
+const fail = (message) => { throw new Error(message); };
+(async () => {
+  try {
+    if (!username || username.includes("+")) fail("invalid username");
+    if (reserved.has(username)) fail("username is reserved");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail("invalid email");
+    if (!passwordOk(inputPassword, admin)) fail(admin ? "admin password must be at least 15 characters and include upper, lower and a digit" : "password must be at least 7 characters and include upper, lower and a digit");
+    try { new Intl.DateTimeFormat("en", { timeZone }); } catch { fail("invalid timezone: " + timeZone); }
+    const jitsiConnect = inputJitsiConnect === "true";
+    let jitsiUrl = (inputJitsiUrl || "").trim().replace(/\/+$/, "");
+    const jitsiPathPattern = (inputJitsiPathPattern || "").trim() || "cal-{uuid}";
+    if (jitsiConnect) {
+      let parsedJitsiUrl;
+      try { parsedJitsiUrl = new URL(jitsiUrl); } catch { fail("invalid jitsi url"); }
+      if (parsedJitsiUrl.protocol !== "https:" && parsedJitsiUrl.protocol !== "http:") fail("jitsi url must be http or https");      if (parsedJitsiUrl.username || parsedJitsiUrl.password) fail("jitsi url must not include credentials");
+      if (parsedJitsiUrl.search || parsedJitsiUrl.hash) fail("jitsi url must not include a query or fragment");
+      jitsiUrl = parsedJitsiUrl.origin + parsedJitsiUrl.pathname.replace(/\/+$/, "");
+    }
+    const talkConnect = inputTalkConnect === "true";
+    let talkError = inputTalkConfigError || null;
+    let talkReady = false;
+    let talkUrl = (inputTalkHost || "").trim().replace(/\/+$/, "");
+    const talkUsername = (inputTalkUsername || "").trim();
+    const talkPassword = inputTalkPassword || "";
+    const talkPattern = (inputTalkPattern || "").trim() || "{uuid}";
+    let talkEncryptedKey = null;
+    let talkCredentialId = null;
+    if (talkConnect) {
+      try {
+        const encryptionKey = process.env.CALENDSO_ENCRYPTION_KEY || "";
+        if (!encryptionKey) throw new Error("CALENDSO_ENCRYPTION_KEY is not set");
+        if (!talkUsername) throw new Error("nextcloud talk username is empty");
+        if (!talkPassword) throw new Error("nextcloud talk app password is empty");
+        let parsedTalkUrl;
+        try { parsedTalkUrl = new URL(talkUrl); } catch { throw new Error("invalid nextcloud talk url"); }
+        if (parsedTalkUrl.protocol !== "https:" && parsedTalkUrl.protocol !== "http:") throw new Error("nextcloud talk url must be http or https");
+        if (parsedTalkUrl.username || parsedTalkUrl.password) throw new Error("nextcloud talk url must not include credentials");
+        if (parsedTalkUrl.search || parsedTalkUrl.hash) throw new Error("nextcloud talk url must not include a query or fragment");
+        talkUrl = parsedTalkUrl.origin + parsedTalkUrl.pathname.replace(/\/+$/, "");
+        const talkApp = await prisma.app.findUnique({ where: { slug: "nextcloudtalk" }, select: { enabled: true } });
+        if (!talkApp) throw new Error("nextcloudtalk app is not seeded");
+        const auth = "Basic " + Buffer.from(`${talkUsername}:${talkPassword}`).toString("base64");
+        const response = await fetch(`${talkUrl}/ocs/v2.php/cloud/user`, { headers: { Accept: "application/json", "OCS-APIRequest": "true", Authorization: auth } });
+        if (!response.ok) throw new Error("nextcloud talk authentication failed (" + response.status + ")");
+        talkEncryptedKey = symmetricEncrypt(JSON.stringify({ authType: "app-password", username: talkUsername, password: talkPassword, host: talkUrl }), encryptionKey);
+        talkReady = true;
+      } catch (error) {
+        talkError = error instanceof Error ? error.message : String(error);
+        console.warn("nextcloud talk integration skipped: " + talkError);
+      }
+    }
+    const hash = await bcrypt.hash(inputPassword, 12);
+    let jitsi = null;
+    let defaultAppSlug = null;
+    const result = await prisma.$transaction(async (tx) => {
+      const byEmail = await tx.user.findUnique({ where: { email } });
+      const byUsername = await tx.user.findFirst({ where: { username, organizationId: null } });
+      if (byEmail && byEmail.organizationId) fail("email belongs to an organization member");
+      if (byEmail && byUsername && byEmail.id !== byUsername.id) fail("email and username belong to different users");
+      if (!byEmail && byUsername && byUsername.email !== email) fail("username already belongs to another email");
+      let user = byEmail || byUsername;
+      if (!user && !admin && (await tx.user.count()) === 0) fail("no admin exists; provision the admin first");
+      const wasAdmin = user?.role === "ADMIN";
+      if (user) {
+        user = await tx.user.update({ where: { id: user.id }, data: { username, email, name, role: admin || wasAdmin ? "ADMIN" : "USER", timeZone, completedOnboarding: true, emailVerified: user.emailVerified || new Date(), identityProvider: "CAL", creationSource: "WEBAPP", locale: user.locale || "en", weekStart: user.weekStart || "Sunday", timeFormat: user.timeFormat || 12 } });      } else {
+        user = await tx.user.create({ data: { username, email, name, role: admin ? "ADMIN" : "USER", timeZone, completedOnboarding: true, emailVerified: new Date(), identityProvider: "CAL", creationSource: "WEBAPP", locale: "en", weekStart: "Sunday", timeFormat: 12 } });
+      }
+      await tx.userPassword.upsert({ where: { userId: user.id }, update: { hash }, create: { userId: user.id, hash } });
+      let schedule = user.defaultScheduleId ? await tx.schedule.findFirst({ where: { id: user.defaultScheduleId, userId: user.id } }) : null;
+      if (!schedule) schedule = await tx.schedule.findFirst({ where: { userId: user.id }, orderBy: { id: "asc" } });
+      if (!schedule) schedule = await tx.schedule.create({ data: { userId: user.id, name: "Working hours", timeZone, availability: { createMany: { data: [{ days: [1, 2, 3, 4, 5], startTime: new Date("1970-01-01T09:00:00.000Z"), endTime: new Date("1970-01-01T17:00:00.000Z") }] } } } });
+      if (!schedule.timeZone) await tx.schedule.update({ where: { id: schedule.id }, data: { timeZone } });
+      if (user.defaultScheduleId !== schedule.id) user = await tx.user.update({ where: { id: user.id }, data: { defaultScheduleId: schedule.id } });
+      if (talkReady) {
+        const talkApp = await tx.app.findUnique({ where: { slug: "nextcloudtalk" }, select: { keys: true } });
+        if (!talkApp) fail("nextcloudtalk app is not seeded");
+        const talkKeys = talkApp.keys && typeof talkApp.keys === "object" && !Array.isArray(talkApp.keys) ? talkApp.keys : {};
+        await tx.app.update({ where: { slug: "nextcloudtalk" }, data: { enabled: true, keys: { ...talkKeys, nextcloudTalkHost: talkUrl, nextcloudTalkPattern: talkPattern } } });
+        const existingTalkCredentials = await tx.credential.findMany({ where: { userId: user.id, type: "nextcloudtalk_video", appId: "nextcloudtalk" }, orderBy: { id: "asc" }, select: { id: true } });
+        if (existingTalkCredentials.length) {
+          talkCredentialId = existingTalkCredentials[0].id;
+          await tx.credential.update({ where: { id: talkCredentialId }, data: { key: talkEncryptedKey, encryptedKey: null, invalid: false, type: "nextcloudtalk_video", appId: "nextcloudtalk" } });
+        } else {
+          const created = await tx.credential.create({ data: { type: "nextcloudtalk_video", key: talkEncryptedKey, encryptedKey: null, userId: user.id, appId: "nextcloudtalk", invalid: false }, select: { id: true } });
+          talkCredentialId = created.id;
+        }
+      }
+      if ((await tx.eventType.count({ where: { userId: user.id } })) === 0) {
+        const locations = inputLocation ? [{ type: inputLocation }] : talkReady && talkCredentialId ? [{ type: "integrations:nextcloudtalk_conferencing", credentialId: talkCredentialId }] : jitsiConnect ? [{ type: "integrations:jitsi" }] : process.env.DAILY_API_KEY ? [{ type: "integrations:daily" }] : [];
+        const defaults = [{ title: "15 min meeting", slug: "15min", length: 15 }, { title: "30 min meeting", slug: "30min", length: 30 }, { title: "Secret meeting", slug: "secret", length: 15, hidden: true }];
+        for (const eventType of defaults) await tx.eventType.create({ data: { ...eventType, userId: user.id, users: { connect: { id: user.id } }, locations } });
+      }
+      const automaticDefaultApp = talkReady && talkCredentialId ? "nextcloudtalk" : jitsiConnect ? "jitsi" : process.env.DAILY_API_KEY ? "daily-video" : null;
+      defaultAppSlug = inputDefaultApp === "nextcloudtalk" && talkReady && talkCredentialId ? "nextcloudtalk" : inputDefaultApp === "jitsi" && jitsiConnect ? "jitsi" : inputDefaultApp === "daily-video" && process.env.DAILY_API_KEY ? "daily-video" : automaticDefaultApp;
+      if (defaultAppSlug) {
+        const metadata = user.metadata && typeof user.metadata === "object" && !Array.isArray(user.metadata) ? user.metadata : {};
+        await tx.user.update({ where: { id: user.id }, data: { metadata: { ...metadata, defaultConferencingApp: { appSlug: defaultAppSlug } } } });
+        if (!inputLocation && defaultAppSlug === "nextcloudtalk" && talkCredentialId) {
+          const talkLocation = { type: "integrations:nextcloudtalk_conferencing", credentialId: talkCredentialId };
+          const eventTypes = await tx.eventType.findMany({ where: { userId: user.id, teamId: null, parentId: null }, select: { id: true, locations: true } });
+          for (const eventType of eventTypes) {
+            const locations = Array.isArray(eventType.locations) ? eventType.locations : [];
+            const hasCalVideoOrDefaultLocation = locations.length === 0 || locations.some((location) => location && typeof location === "object" && (location.type === "integrations:daily" || location.type === "conferencing"));
+            if (!hasCalVideoOrDefaultLocation) continue;
+            const migratedLocations = locations.filter((location) => !(location && typeof location === "object" && (location.type === "integrations:daily" || location.type === "conferencing" || location.type === talkLocation.type)));
+            migratedLocations.unshift(talkLocation);
+            await tx.eventType.update({ where: { id: eventType.id }, data: { locations: migratedLocations } });
+          }
+        }
+      }
+      if (jitsiConnect) {
+        const jitsiApp = await tx.app.findUnique({ where: { slug: "jitsi" }, select: { enabled: true, keys: true } });
+        if (!jitsiApp) fail("jitsi app is not seeded");
+        const jitsiKeys = jitsiApp.keys && typeof jitsiApp.keys === "object" && !Array.isArray(jitsiApp.keys) ? jitsiApp.keys : {};
+        await tx.app.update({ where: { slug: "jitsi" }, data: { enabled: true, keys: { ...jitsiKeys, jitsiHost: jitsiUrl, jitsiPathPattern } } });
+        let jitsiCredential = await tx.credential.findFirst({ where: { userId: user.id, type: "jitsi_video" }, select: { id: true } });
+        if (!jitsiCredential) jitsiCredential = await tx.credential.create({ data: { type: "jitsi_video", appId: "jitsi", key: {}, userId: user.id, invalid: false }, select: { id: true } });
+        jitsi = { credentialId: jitsiCredential.id, host: jitsiUrl, pathPattern: jitsiPathPattern };
+      }
+      return { id: user.id, username: user.username, email: user.email, role: user.role, scheduleId: schedule.id };
+    });
+    let caldav = null;
+    let caldavError = inputNcConfigError || null;
+    if (inputNcConnect === "true") {
+      caldavError = null;
+      try {
+        const encryptionKey = process.env.CALENDSO_ENCRYPTION_KEY || "";
+        if (!encryptionKey) throw new Error("CALENDSO_ENCRYPTION_KEY is not set");
+        const ncUrl = (inputNcUrl || "").trim();
+        let parsedUrl;
+        try { parsedUrl = new URL(ncUrl); } catch { throw new Error("invalid nextcloud url"); }
+        if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") throw new Error("nextcloud url must be http or https");
+        const ncUsername = (inputNcUsername || "").trim();
+        if (!ncUsername) throw new Error("nextcloud username is empty");
+        if (!inputNcPassword) throw new Error("nextcloud app password is empty");
+        const encryptedKey = symmetricEncrypt(JSON.stringify({ username: ncUsername, password: inputNcPassword, url: ncUrl }), encryptionKey);
+        const { BuildCalendarService } = require("@calcom/app-store/caldavcalendar/lib");
+        const service = BuildCalendarService({ id: 0, key: encryptedKey, type: "caldav_calendar", appId: "caldav-calendar", userId: result.id, user: { email } });
+        const calendars = await service.listCalendars();
+        if (!calendars.length) throw new Error("no VEVENT calendars found");
+        const wanted = (inputNcCalendar || "Personal").trim() || "Personal";
+        const byUrl = calendars.find((c) => c.externalId === wanted);
+        const byName = calendars.find((c) => (c.name || "").toLowerCase() === wanted.toLowerCase());
+        const byPersonal = calendars.find((c) => { try { return /\/personal\/?$/i.test(new URL(c.externalId).pathname); } catch { return false; } });
+        const calendar = byUrl || byName || (wanted.toLowerCase() === "personal" ? byPersonal : undefined);
+        if (!calendar) throw new Error('calendar "' + wanted + '" not found; available: ' + calendars.map((c) => c.name || c.externalId).join(", "));
+        const normalizedUrl = ncUrl.replace(/\/+$/, "");
+        caldav = await prisma.$transaction(async (tx) => {
+          const app = await tx.app.findUnique({ where: { slug: "caldav-calendar" }, select: { enabled: true } });
+          if (!app) throw new Error("caldav-calendar app is not seeded");
+          if (!app.enabled) await tx.app.update({ where: { slug: "caldav-calendar" }, data: { enabled: true } });
+          const existingCredentials = await tx.credential.findMany({ where: { userId: result.id, type: "caldav_calendar" }, select: { id: true, key: true } });
+          let credentialId = null;
+          for (const credential of existingCredentials) {
+            if (typeof credential.key !== "string") continue;
+            try {
+              const data = JSON.parse(symmetricDecrypt(credential.key, encryptionKey));
+              if (typeof data?.url === "string" && data.url.replace(/\/+$/, "") === normalizedUrl) { credentialId = credential.id; break; }
+            } catch {}
+          }
+          if (credentialId) {
+            await tx.credential.update({ where: { id: credentialId }, data: { key: encryptedKey, encryptedKey: null, appId: "caldav-calendar", type: "caldav_calendar", invalid: false } });
+          } else {
+            const created = await tx.credential.create({ data: { type: "caldav_calendar", key: encryptedKey, encryptedKey: null, userId: result.id, appId: "caldav-calendar", invalid: false } });
+            credentialId = created.id;
+          }
+          const existingSelection = await tx.selectedCalendar.findFirst({ where: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, eventTypeId: null }, select: { id: true } });
+          if (existingSelection) {
+            await tx.selectedCalendar.update({ where: { id: existingSelection.id }, data: { credentialId } });
+          } else {
+            await tx.selectedCalendar.create({ data: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, credentialId } });
+          }
+          await tx.destinationCalendar.upsert({
+            where: { userId: result.id },
+            update: { integration: "caldav_calendar", externalId: calendar.externalId, primaryEmail: null, credentialId, delegationCredentialId: null },
+            create: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, primaryEmail: null, credentialId },
+          });
+          return { credentialId, calendar: calendar.name || calendar.externalId, externalId: calendar.externalId, selected: true, destination: true };
+        });
+      } catch (error) {
+        caldavError = error instanceof Error ? error.message : String(error);
+        console.warn("caldav integration skipped: " + caldavError);
+      }
+    }
+    const nextcloudTalk = talkCredentialId ? { credentialId: talkCredentialId, host: talkUrl, pattern: talkPattern } : null;
+    console.log(JSON.stringify({ ...result, defaultConferencingApp: defaultAppSlug, jitsi, nextcloudTalk, nextcloudTalkError: talkError, caldav, caldavError }));
+  } catch (error) {
+    console.error("provision failed: " + (error instanceof Error ? error.message : String(error)));
+    process.exitCode = 1;
+  } finally {
+    await prisma.$disconnect();
+  }
+})();
+NODE
+  printf '%s' "$payload" | docker exec -i "caldiy-app" npx ts-node --transpile-only -e "$js"
 }
 
 function addPrimaryGroupMCPServerOpenWebUI()
@@ -42005,6 +42312,7 @@ function getAutheliaBlock()
   retval="${retval}        - $SUB_AUTHELIA.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_AUTOMATISCH_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_AUDIOBOOKSHELF.$HOMESERVER_DOMAIN\n"
+  retval="${retval}        - $SUB_BESZEL_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_BUDIBASE.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_CALCOM_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_CALIBRE_WEB.$HOMESERVER_DOMAIN\n"
@@ -42207,7 +42515,6 @@ function getAutheliaBlock()
   retval="${retval}# Authelia ${LDAP_ADMIN_USER_GROUP_NAME} BEGIN\n"
   retval="${retval}        - $SUB_ADGUARD.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_ADMINER.$HOMESERVER_DOMAIN\n"
-  retval="${retval}        - $SUB_BESZEL_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_SCRIPTSERVER.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_CALCOM_STUDIO.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_CALIBRE_SERVER.$HOMESERVER_DOMAIN\n"
@@ -42459,7 +42766,7 @@ function emailVaultwardenCredentials()
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_CROWDSEC_WEB}-Admin" https://$SUB_CROWDSEC_WEB.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $CROWDSEC_ADMIN_USERNAME $CROWDSEC_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_MDCOLLAB_APP}-Admin" https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $MDCOLLAB_ADMIN_USERNAME $MDCOLLAB_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_SECRETSANTA_APP}-Admin" https://$SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $SECRETSANTA_ADMIN_USERNAME $SECRETSANTA_ADMIN_PASSWORD)"\n"
-  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_CALDIY_APP}-Admin" https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $CALDIY_ADMIN_USERNAME $CALDIY_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_CALDIY_APP}-Admin" https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/auth/login $HOMESERVER_ABBREV $CALDIY_ADMIN_EMAIL_ADDRESS $CALDIY_ADMIN_PASSWORD)"\n"
 #ADD_NEW_VW_CREDS_HERE
 
   # RelayServer
@@ -42480,16 +42787,26 @@ function emailVaultwardenCredentials()
 
 function emailUserVaultwardenCredentials()
 {
-  vw_username=$1
-  vw_email=$2
+  vw_username="$1"
+  vw_email="$2"
+  vw_password="$3"
   strOutput="________________________________________________________________________\n\n"
   strOutput=$strOutput"folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n"
-  strOutput=${strOutput}$(getSvcCredentialsVW "LDAP Services - Username" "\"https://$SUB_AUTHELIA.$HOMESERVER_DOMAIN/,https://$SUB_CALIBRE_WEB.$HOMESERVER_DOMAIN/login,https://$SUB_GITEA.$HOMESERVER_DOMAIN/user/login,https://$SUB_JELLYFIN.$HOMESERVER_DOMAIN/web/#/login,https://$SUB_MASTODON.$HOMESERVER_DOMAIN/auth/sign_in,https://$SUB_MATRIX_ELEMENT_PUBLIC.$HOMESERVER_DOMAIN/#/login,https://$SUB_MATRIX_ELEMENT_PRIVATE.$HOMESERVER_DOMAIN/#/login,https://$SUB_MEALIE.$HOMESERVER_DOMAIN/login,https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN/login,https://$SUB_OPENLDAP_MANAGER.$HOMESERVER_DOMAIN/log_in/,https://$SUB_PEERTUBE.$HOMESERVER_DOMAIN/login,https://$SUB_ESPOCRM.$HOMESERVER_DOMAIN/,https://$SUB_PIXELFED.$HOMESERVER_DOMAIN/login,https://$SUB_MESHCENTRAL.$HOMESERVER_DOMAIN/,https://$SUB_KANBOARD.$HOMESERVER_DOMAIN/,https://$SUB_EASYAPPOINTMENTS.$HOMESERVER_DOMAIN/index.php/login,https://$SUB_OPENPROJECT_APP.$HOMESERVER_DOMAIN/login,https://$SUB_ZAMMAD_APP.$HOMESERVER_DOMAIN/#login,https://$SUB_ZULIP_APP.$HOMESERVER_DOMAIN/login/,https://$SUB_ZULIP_APP.$HOMESERVER_DOMAIN/accounts/login/,https://$SUB_DOLIBARR_APP.$HOMESERVER_DOMAIN/,https://$SUB_METABASE.$HOMESERVER_DOMAIN/auth/login,https://$SUB_HEDGEDOC_APP.$HOMESERVER_DOMAIN/login\"" $HOMESERVER_ABBREV $vw_username abcdefg)"\n"
-  strOutput=${strOutput}$(getSvcCredentialsVW "LDAP Services - Email" "\"https://$SUB_PENPOT.$HOMESERVER_DOMAIN/#/auth/login,https://$SUB_PIXELFED.$HOMESERVER_DOMAIN/login,https://$SUB_JOPLIN_APP.$HOMESERVER_DOMAIN/login\"" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN abcdefg)"\n"
-  strOutput=${strOutput}$(getSvcCredentialsVW "Mailu-User" "https://$SUB_MAILU.$HOMESERVER_DOMAIN/sso/login" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN abcdefg)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "LDAP Services - Username" "\"https://$SUB_AUTHELIA.$HOMESERVER_DOMAIN/,https://$SUB_CALIBRE_WEB.$HOMESERVER_DOMAIN/login,https://$SUB_GITEA.$HOMESERVER_DOMAIN/user/login,https://$SUB_JELLYFIN.$HOMESERVER_DOMAIN/web/#/login,https://$SUB_MASTODON.$HOMESERVER_DOMAIN/auth/sign_in,https://$SUB_MATRIX_ELEMENT_PUBLIC.$HOMESERVER_DOMAIN/#/login,https://$SUB_MATRIX_ELEMENT_PRIVATE.$HOMESERVER_DOMAIN/#/login,https://$SUB_MEALIE.$HOMESERVER_DOMAIN/login,https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN/login,https://$SUB_OPENLDAP_MANAGER.$HOMESERVER_DOMAIN/log_in/,https://$SUB_PEERTUBE.$HOMESERVER_DOMAIN/login,https://$SUB_ESPOCRM.$HOMESERVER_DOMAIN/,https://$SUB_PIXELFED.$HOMESERVER_DOMAIN/login,https://$SUB_MESHCENTRAL.$HOMESERVER_DOMAIN/,https://$SUB_KANBOARD.$HOMESERVER_DOMAIN/,https://$SUB_EASYAPPOINTMENTS.$HOMESERVER_DOMAIN/index.php/login,https://$SUB_OPENPROJECT_APP.$HOMESERVER_DOMAIN/login,https://$SUB_ZAMMAD_APP.$HOMESERVER_DOMAIN/#login,https://$SUB_ZULIP_APP.$HOMESERVER_DOMAIN/login/,https://$SUB_ZULIP_APP.$HOMESERVER_DOMAIN/accounts/login/,https://$SUB_DOLIBARR_APP.$HOMESERVER_DOMAIN/,https://$SUB_METABASE.$HOMESERVER_DOMAIN/auth/login,https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login\"" $HOMESERVER_ABBREV $vw_username $vw_password)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "LDAP Services - Email" "\"https://$SUB_PENPOT.$HOMESERVER_DOMAIN/#/auth/login,https://$SUB_PIXELFED.$HOMESERVER_DOMAIN/login,https://$SUB_JOPLIN_APP.$HOMESERVER_DOMAIN/login\"" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN $vw_password)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "Mailu" "https://$SUB_MAILU.$HOMESERVER_DOMAIN/sso/login" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN $vw_password)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "Twenty" "https://$SUB_TWENTY.$HOMESERVER_DOMAIN/" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN $vw_password)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "Presenton" "https://$SUB_PRESENTON_APP.$HOMESERVER_DOMAIN/" $HOMESERVER_ABBREV ${vw_username} $vw_password)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "Cal.diy" "https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/auth/login" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN $vw_password)"\n"
   strOutput=${strOutput}"\n\n"
   strInstructions="Vaultwarden User Import Instructions:\n\n"
-  strInstructions=$strInstructions"For convenience, import the text BELOW the following solid line into Vaultwarden. Then simply change the password (abcdefg) to your correct password. It will be reflected for all LDAP-based services. If you change your password in the future, then you only need to update this one entry within the Vaultwarden password manager. There is a separate entry for Penpot, since it requires the email address to be entered rather than the ldap username. There is also an entry for the email(Mailu) login as well."
+  strInstructions=$strInstructions"For convenience, import the text BELOW the following solid line into Vaultwarden."
+  if [ "$vw_password" = "abcdefg" ]; then
+    strInstructions=$strInstructions"Then simply change the password (abcdefg) to your correct password."
+  else
+    strInstructions=$strInstructions"Your initial password has already been inserted."
+  fi
+  strInstructions=$strInstructions"It will be reflected for all LDAP-based services. If you change your LDAP password in the future, then you only need to update the two LDAP Services items within the Vaultwarden password manager. There are also additional entries for Mailu, Twenty, Presenton, and Cal.diy, which are not tied to the LDAP system, but have been provisioned with the same initial password."
   sendEmail -s "Vaultwarden User Login Import" -b "$strInstructions\n\n$strOutput" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>" -t $vw_email
 }
 
@@ -42677,7 +42994,7 @@ function emailFormattedCredentials()
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_CROWDSEC_WEB}-Admin" https://$SUB_CROWDSEC_WEB.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $CROWDSEC_ADMIN_USERNAME $CROWDSEC_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_MDCOLLAB_APP}-Admin" https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $MDCOLLAB_ADMIN_USERNAME $MDCOLLAB_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_SECRETSANTA_APP}-Admin" https://$SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $SECRETSANTA_ADMIN_USERNAME $SECRETSANTA_ADMIN_PASSWORD)"\n"
-  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_CALDIY_APP}-Admin" https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $CALDIY_ADMIN_USERNAME $CALDIY_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_CALDIY_APP}-Admin" https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/auth/login $HOMESERVER_ABBREV $CALDIY_ADMIN_EMAIL_ADDRESS $CALDIY_ADMIN_PASSWORD)"\n"
 #ADD_NEW_FMT_CREDS_HERE
 
   # RelayServer
@@ -53779,7 +54096,7 @@ function installNextcloud()
   docker exec -u www-data nextcloud-app php occ mail:account:create "$NEXTCLOUD_ADMIN_USERNAME" "Nextcloud $(getAdminEmailName)" "$EMAIL_ADMIN_EMAIL_ADDRESS" "mailu-front" 993 ssl "$EMAIL_ADMIN_EMAIL_ADDRESS" "$EMAIL_ADMIN_PASSWORD" "mailu-front" 465 ssl "$EMAIL_ADMIN_EMAIL_ADDRESS" "$EMAIL_ADMIN_PASSWORD" > /dev/null 2>&1
   docker exec -u www-data nextcloud-app php occ mail:repair:tags > /dev/null 2>&1
   docker exec -u www-data nextcloud-app php occ user:sync-account-data
-  NEXTCLOUD_ADMIN_APP_PASSWORD=$(docker exec -u www-data nextcloud-app sh -c "export NC_PASS=$NEXTCLOUD_ADMIN_PASSWORD && php occ user:auth-tokens:add --name="HSHQ" --password-from-env $NEXTCLOUD_ADMIN_USERNAME | tail -n 1")
+  NEXTCLOUD_ADMIN_APP_PASSWORD=$(docker exec -u www-data -e NC_PASS="$NEXTCLOUD_ADMIN_PASSWORD" nextcloud-app php occ user:auth-tokens:add --name="HSHQ" --password-from-env "$NEXTCLOUD_ADMIN_USERNAME" | tail -n 1)
   updateConfigVar NEXTCLOUD_ADMIN_APP_PASSWORD "$NEXTCLOUD_ADMIN_APP_PASSWORD"
   sleep 5
   cd ~
@@ -96134,7 +96451,7 @@ function installBeszel()
   inner_block=$inner_block">>>>respond 404\n"
   inner_block=$inner_block">>}"
   updateCaddyBlocks $SUB_BESZEL_APP $MANAGETLS_BESZEL_APP "$is_integrate_hshq" $NETDEFAULT_BESZEL_APP "$inner_block"
-  insertSubAuthelia $SUB_BESZEL_APP.$HOMESERVER_DOMAIN ${LDAP_ADMIN_USER_GROUP_NAME}
+  insertSubAuthelia $SUB_BESZEL_APP.$HOMESERVER_DOMAIN bypass
   if ! [ "$is_integrate_hshq" = "false" ]; then
     insertEnableSvcAll beszel "$FMLNAME_BESZEL_APP" $USERTYPE_BESZEL_APP "https://$SUB_BESZEL_APP.$HOMESERVER_DOMAIN" "beszel.png" "$(getHeimdallOrderFromSub $SUB_BESZEL_APP $USERTYPE_BESZEL_APP)"
     restartAllCaddyContainers
@@ -96235,6 +96552,7 @@ function modFunBeszelUpdateKeyToken()
 
 function modFunBeszelUpdateAgentToken()
 {
+  set +e
   curTries=1
   maxTries=30
   is_success=false
@@ -124791,7 +125109,7 @@ function installCalDiy()
     updateConfigVar CALDIY_INIT_ENV $CALDIY_INIT_ENV
   fi
   sleep 3
-  provisionUserCalDiy "$CALDIY_ADMIN_USERNAME" "$CALDIY_ADMIN_EMAIL_ADDRESS" "$CALDIY_ADMIN_PASSWORD" "$(getAdminEmailName) Cal.diy" true "$NEXTCLOUD_ADMIN_USERNAME" "$NEXTCLOUD_ADMIN_APP_PASSWORD"
+  addPrimaryUserCalDiy "$CALDIY_ADMIN_USERNAME" "$CALDIY_ADMIN_EMAIL_ADDRESS" "$CALDIY_ADMIN_PASSWORD" "$(getAdminEmailName) Cal.diy" true "$NEXTCLOUD_ADMIN_USERNAME" "$NEXTCLOUD_ADMIN_APP_PASSWORD"
   addReadOnlyUserToDatabase CalDiy postgres caldiy-db $CALDIY_DATABASE_NAME $CALDIY_DATABASE_USER $CALDIY_DATABASE_USER_PASSWORD $HSHQ_STACKS_DIR/caldiy/dbexport $CALDIY_DATABASE_READONLYUSER $CALDIY_DATABASE_READONLYUSER_PASSWORD
   if [ -z "$FMLNAME_CALDIY_APP" ]; then
     set +e
@@ -125076,520 +125394,6 @@ CALDIY_JITSI_URL=https://$SUB_JITSI.$HOMESERVER_DOMAIN
 CALDIY_JITSI_PATH_PATTERN=cal-{uuid}
 CALDIY_DEFAULT_LOCATION=integrations:jitsi
 EOFMT
-}
-
-function provisionUserCalDiy()
-{
-  set +e
-  docker ps | grep -q caldiy-app > /dev/null 2>&1
-  if [ $? -ne 0 ]; then
-    return
-  fi
-  local container username email password admin name timezone default_location default_conferencing_app nextcloud_username nextcloud_app_password nextcloud_url nextcloud_calendar connect_caldav nextcloud_config_error jitsi_url jitsi_path_pattern connect_jitsi payload js status i
-  username="${1:-}"
-  email="${2:-}"
-  password="${3:-}"
-  name="${4:-}"
-  admin="${5:-false}"
-  nextcloud_username="${6:-}"
-  nextcloud_app_password="${7:-}"
-  nextcloud_url="https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN/remote.php/dav"
-  nextcloud_calendar="Personal"
-  timezone="$TZ"
-  default_location=""
-  default_conferencing_app=""
-  jitsi_url="https://$SUB_JITSI.$HOMESERVER_DOMAIN"
-  jitsi_path_pattern="cal-{uuid}"
-  if [ -n "$jitsi_url" ]; then
-    while [ "${jitsi_url%/}" != "$jitsi_url" ]; do jitsi_url="${jitsi_url%/}"; done
-    case "$jitsi_url" in
-      http://*|https://*) connect_jitsi=true ;;
-      *) echo "CALDIY_JITSI_URL must start with http:// or https://" >&2; return 2 ;;
-    esac
-  else
-    connect_jitsi=false
-  fi
-  docker ps | grep -q nextcloud-app > /dev/null 2>&1
-  if [ $? -ne 0 ]; then
-    nextcloud_username=""
-    nextcloud_app_password=""
-  fi
-  if [ -z "$username" ] || [ -z "$email" ] || [ -z "$password" ]; then
-    echo "usage: caldiy_provision_user <username> <email> <password> <admin:true|false> [name] [timezone] [nextcloud_username] [nextcloud_app_password] [nextcloud_url] [nextcloud_calendar]" >&2
-    return 2
-  fi
-  admin=$(printf '%s' "$admin" | tr '[:upper:]' '[:lower:]')
-  case "$admin" in
-    true|1|yes|admin) admin=true ;;
-    false|0|no|user) admin=false ;;
-    *) echo "admin must be true or false" >&2; return 2 ;;
-  esac
-  nextcloud_config_error=""
-  if [ -n "$nextcloud_username" ] && [ -n "$nextcloud_app_password" ]; then
-    connect_caldav=true
-  elif [ -n "$nextcloud_username" ] || [ -n "$nextcloud_app_password" ]; then
-    connect_caldav=false
-    nextcloud_config_error="nextcloud username and app password must both be provided; skipping caldav integration"
-    echo "$nextcloud_config_error" >&2
-  else
-    connect_caldav=false
-  fi
-  for i in $(seq 1 60); do
-    status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "caldiy-app" 2>/dev/null || true)
-    if [ "$status" = "healthy" ] || [ "$status" = "running" ]; then break; fi
-    sleep 2
-  done
-  if [ "$status" != "healthy" ] && [ "$status" != "running" ]; then
-    echo "container caldiy-app is not running" >&2
-    return 1
-  fi
-  if [ -z "$timezone" ]; then
-    timezone=$(docker exec "caldiy-app" printenv TZ 2>/dev/null || true)
-  fi
-  timezone="${timezone:-UTC}"
-  payload=$(printf '%s\0' "$username" "$email" "$password" "$admin" "$name" "$timezone" "$default_location" "$default_conferencing_app" "$nextcloud_username" "$nextcloud_app_password" "$nextcloud_url" "$nextcloud_calendar" "$connect_caldav" "$nextcloud_config_error" "$jitsi_url" "$jitsi_path_pattern" "$connect_jitsi" | base64 | tr -d '\n')
-  read -r -d '' js <<'NODE' || true
-const { prisma } = require("@calcom/prisma");
-const bcrypt = require("bcryptjs");
-const raw = Buffer.from(require("fs").readFileSync(0, "utf8"), "base64").toString("utf8");
-const [inputUsername, inputEmail, inputPassword, inputAdmin, inputName, inputTimeZone, inputLocation, inputDefaultApp, inputNcUsername, inputNcPassword, inputNcUrl, inputNcCalendar, inputNcConnect, inputNcConfigError, inputJitsiUrl, inputJitsiPathPattern, inputJitsiConnect] = raw.split("\0");
-const admin = inputAdmin === "true";
-const email = inputEmail.trim().toLowerCase();
-const slugify = (value) => value.toLowerCase().trim().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^.\p{L}\p{N}\p{Zs}]+/gu, "-").replace(/[\s_#]+/g, "-").replace(/^-+/, "").replace(/\.{2,}/g, ".").replace(/^\.+/, "").replace(/-+/g, "-").replace(/-+$/, "").replace(/\.*$/, "");
-const username = slugify(inputUsername);
-const reserved = new Set(["admin", "api", "apps", "auth", "availability", "bookings", "d", "embed", "enterprise", "event-types", "getting-started", "icons", "login", "logout", "maintenance", "more", "onboarding", "org", "payment", "refer", "reschedule", "settings", "signup", "team", "upgrade", "video"]);
-const timeZone = inputTimeZone || process.env.TZ || "UTC";
-const name = (inputName || "").trim() || username.split(/[-_.]+/).filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
-const passwordOk = (value, strict) => value.length >= (strict ? 15 : 7) && /[a-z]/.test(value) && /[A-Z]/.test(value) && /\d/.test(value);
-const fail = (message) => { throw new Error(message); };
-(async () => {
-  try {
-    if (!username || username.includes("+")) fail("invalid username");
-    if (reserved.has(username)) fail("username is reserved");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail("invalid email");
-    if (!passwordOk(inputPassword, admin)) fail(admin ? "admin password must be at least 15 characters and include upper, lower and a digit" : "password must be at least 7 characters and include upper, lower and a digit");
-    try { new Intl.DateTimeFormat("en", { timeZone }); } catch { fail("invalid timezone: " + timeZone); }
-    const jitsiConnect = inputJitsiConnect === "true";
-    let jitsiUrl = (inputJitsiUrl || "").trim().replace(/\/+$/, "");
-    const jitsiPathPattern = (inputJitsiPathPattern || "").trim() || "cal-{uuid}";
-    if (jitsiConnect) {
-      let parsedJitsiUrl;
-      try { parsedJitsiUrl = new URL(jitsiUrl); } catch { fail("invalid jitsi url"); }
-      if (parsedJitsiUrl.protocol !== "https:" && parsedJitsiUrl.protocol !== "http:") fail("jitsi url must be http or https");      if (parsedJitsiUrl.username || parsedJitsiUrl.password) fail("jitsi url must not include credentials");
-      if (parsedJitsiUrl.search || parsedJitsiUrl.hash) fail("jitsi url must not include a query or fragment");
-      jitsiUrl = parsedJitsiUrl.origin + parsedJitsiUrl.pathname.replace(/\/+$/, "");
-    }
-    const hash = await bcrypt.hash(inputPassword, 12);
-    let jitsi = null;
-    const result = await prisma.$transaction(async (tx) => {
-      const byEmail = await tx.user.findUnique({ where: { email } });
-      const byUsername = await tx.user.findFirst({ where: { username, organizationId: null } });
-      if (byEmail && byEmail.organizationId) fail("email belongs to an organization member");
-      if (byEmail && byUsername && byEmail.id !== byUsername.id) fail("email and username belong to different users");
-      if (!byEmail && byUsername && byUsername.email !== email) fail("username already belongs to another email");
-      let user = byEmail || byUsername;
-      if (!user && !admin && (await tx.user.count()) === 0) fail("no admin exists; provision the admin first");
-      const wasAdmin = user?.role === "ADMIN";
-      if (user) {
-        user = await tx.user.update({ where: { id: user.id }, data: { username, email, name, role: admin || wasAdmin ? "ADMIN" : "USER", timeZone, completedOnboarding: true, emailVerified: user.emailVerified || new Date(), identityProvider: "CAL", creationSource: "WEBAPP", locale: user.locale || "en", weekStart: user.weekStart || "Sunday", timeFormat: user.timeFormat || 12 } });      } else {
-        user = await tx.user.create({ data: { username, email, name, role: admin ? "ADMIN" : "USER", timeZone, completedOnboarding: true, emailVerified: new Date(), identityProvider: "CAL", creationSource: "WEBAPP", locale: "en", weekStart: "Sunday", timeFormat: 12 } });
-      }
-      await tx.userPassword.upsert({ where: { userId: user.id }, update: { hash }, create: { userId: user.id, hash } });
-      let schedule = user.defaultScheduleId ? await tx.schedule.findFirst({ where: { id: user.defaultScheduleId, userId: user.id } }) : null;
-      if (!schedule) schedule = await tx.schedule.findFirst({ where: { userId: user.id }, orderBy: { id: "asc" } });
-      if (!schedule) schedule = await tx.schedule.create({ data: { userId: user.id, name: "Working hours", timeZone, availability: { createMany: { data: [{ days: [1, 2, 3, 4, 5], startTime: new Date("1970-01-01T09:00:00.000Z"), endTime: new Date("1970-01-01T17:00:00.000Z") }] } } } });
-      if (!schedule.timeZone) await tx.schedule.update({ where: { id: schedule.id }, data: { timeZone } });
-      if (user.defaultScheduleId !== schedule.id) user = await tx.user.update({ where: { id: user.id }, data: { defaultScheduleId: schedule.id } });
-      if ((await tx.eventType.count({ where: { userId: user.id } })) === 0) {
-        const locations = inputLocation ? [{ type: inputLocation }] : jitsiConnect ? [{ type: "integrations:jitsi" }] : process.env.DAILY_API_KEY ? [{ type: "integrations:daily" }] : [];
-        const defaults = [{ title: "15 min meeting", slug: "15min", length: 15 }, { title: "30 min meeting", slug: "30min", length: 30 }, { title: "Secret meeting", slug: "secret", length: 15, hidden: true }];
-        for (const eventType of defaults) await tx.eventType.create({ data: { ...eventType, userId: user.id, users: { connect: { id: user.id } }, locations } });
-      }
-      if (inputDefaultApp) {
-        if (inputDefaultApp !== "daily-video" || !process.env.DAILY_API_KEY) {
-          console.warn("Skipping default conferencing app; only daily-video with DAILY_API_KEY is auto-supported");
-        } else {
-          const metadata = user.metadata && typeof user.metadata === "object" && !Array.isArray(user.metadata) ? user.metadata : {};
-          await tx.user.update({ where: { id: user.id }, data: { metadata: { ...metadata, defaultConferencingApp: { appSlug: "daily-video", appLink: "" } } } });
-        }
-      }
-      if (jitsiConnect) {
-        const jitsiApp = await tx.app.findUnique({ where: { slug: "jitsi" }, select: { enabled: true, keys: true } });
-        if (!jitsiApp) fail("jitsi app is not seeded");
-        const jitsiKeys = jitsiApp.keys && typeof jitsiApp.keys === "object" && !Array.isArray(jitsiApp.keys) ? jitsiApp.keys : {};
-        await tx.app.update({ where: { slug: "jitsi" }, data: { enabled: true, keys: { ...jitsiKeys, jitsiHost: jitsiUrl, jitsiPathPattern } } });
-        let jitsiCredential = await tx.credential.findFirst({ where: { userId: user.id, type: "jitsi_video" }, select: { id: true } });
-        if (!jitsiCredential) jitsiCredential = await tx.credential.create({ data: { type: "jitsi_video", appId: "jitsi", key: {}, userId: user.id, invalid: false }, select: { id: true } });
-        jitsi = { credentialId: jitsiCredential.id, host: jitsiUrl, pathPattern: jitsiPathPattern };
-      }
-      return { id: user.id, username: user.username, email: user.email, role: user.role, scheduleId: schedule.id };
-    });
-    let caldav = null;
-    let caldavError = inputNcConfigError || null;
-    if (inputNcConnect === "true") {
-      caldavError = null;
-      try {
-        const encryptionKey = process.env.CALENDSO_ENCRYPTION_KEY || "";
-        if (!encryptionKey) throw new Error("CALENDSO_ENCRYPTION_KEY is not set");
-        const ncUrl = (inputNcUrl || "").trim();
-        let parsedUrl;
-        try { parsedUrl = new URL(ncUrl); } catch { throw new Error("invalid nextcloud url"); }
-        if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") throw new Error("nextcloud url must be http or https");
-        const ncUsername = (inputNcUsername || "").trim();
-        if (!ncUsername) throw new Error("nextcloud username is empty");
-        if (!inputNcPassword) throw new Error("nextcloud app password is empty");
-        const { symmetricEncrypt, symmetricDecrypt } = require("@calcom/lib/crypto");
-        const encryptedKey = symmetricEncrypt(JSON.stringify({ username: ncUsername, password: inputNcPassword, url: ncUrl }), encryptionKey);
-        const { BuildCalendarService } = require("@calcom/app-store/caldavcalendar/lib");
-        const service = BuildCalendarService({ id: 0, key: encryptedKey, type: "caldav_calendar", appId: "caldav-calendar", userId: result.id, user: { email } });
-        const calendars = await service.listCalendars();
-        if (!calendars.length) throw new Error("no VEVENT calendars found");
-        const wanted = (inputNcCalendar || "Personal").trim() || "Personal";
-        const byUrl = calendars.find((c) => c.externalId === wanted);
-        const byName = calendars.find((c) => (c.name || "").toLowerCase() === wanted.toLowerCase());
-        const byPersonal = calendars.find((c) => { try { return /\/personal\/?$/i.test(new URL(c.externalId).pathname); } catch { return false; } });
-        const calendar = byUrl || byName || (wanted.toLowerCase() === "personal" ? byPersonal : undefined);
-        if (!calendar) throw new Error('calendar "' + wanted + '" not found; available: ' + calendars.map((c) => c.name || c.externalId).join(", "));
-        const normalizedUrl = ncUrl.replace(/\/+$/, "");
-        caldav = await prisma.$transaction(async (tx) => {
-          const app = await tx.app.findUnique({ where: { slug: "caldav-calendar" }, select: { enabled: true } });
-          if (!app) throw new Error("caldav-calendar app is not seeded");
-          if (!app.enabled) await tx.app.update({ where: { slug: "caldav-calendar" }, data: { enabled: true } });
-          const existingCredentials = await tx.credential.findMany({ where: { userId: result.id, type: "caldav_calendar" }, select: { id: true, key: true } });
-          let credentialId = null;
-          for (const credential of existingCredentials) {
-            if (typeof credential.key !== "string") continue;
-            try {
-              const data = JSON.parse(symmetricDecrypt(credential.key, encryptionKey));
-              if (typeof data?.url === "string" && data.url.replace(/\/+$/, "") === normalizedUrl) { credentialId = credential.id; break; }
-            } catch {}
-          }
-          if (credentialId) {
-            await tx.credential.update({ where: { id: credentialId }, data: { key: encryptedKey, encryptedKey: null, appId: "caldav-calendar", type: "caldav_calendar", invalid: false } });
-          } else {
-            const created = await tx.credential.create({ data: { type: "caldav_calendar", key: encryptedKey, encryptedKey: null, userId: result.id, appId: "caldav-calendar", invalid: false } });
-            credentialId = created.id;
-          }
-          const existingSelection = await tx.selectedCalendar.findFirst({ where: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, eventTypeId: null }, select: { id: true } });
-          if (existingSelection) {
-            await tx.selectedCalendar.update({ where: { id: existingSelection.id }, data: { credentialId } });
-          } else {
-            await tx.selectedCalendar.create({ data: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, credentialId } });
-          }
-          await tx.destinationCalendar.upsert({
-            where: { userId: result.id },
-            update: { integration: "caldav_calendar", externalId: calendar.externalId, primaryEmail: null, credentialId, delegationCredentialId: null },
-            create: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, primaryEmail: null, credentialId },
-          });
-          return { credentialId, calendar: calendar.name || calendar.externalId, externalId: calendar.externalId, selected: true, destination: true };
-        });
-      } catch (error) {
-        caldavError = error instanceof Error ? error.message : String(error);
-        console.warn("caldav integration skipped: " + caldavError);
-      }
-    }
-    console.log(JSON.stringify({ ...result, jitsi, caldav, caldavError }));
-  } catch (error) {
-    console.error("provision failed: " + (error instanceof Error ? error.message : String(error)));
-    process.exitCode = 1;
-  } finally {
-    await prisma.$disconnect();
-  }
-})();
-NODE
-  printf '%s' "$payload" | docker exec -i "caldiy-app" npx ts-node --transpile-only -e "$js"
-}
-
-function provisionUserCalDiy()
-{
-  set +e
-  docker ps | grep -q caldiy-app > /dev/null 2>&1
-  if [ $? -ne 0 ]; then
-    return
-  fi
-  local container username email password admin name timezone default_location default_conferencing_app nextcloud_username nextcloud_app_password nextcloud_url nextcloud_calendar connect_caldav nextcloud_config_error jitsi_url jitsi_path_pattern connect_jitsi talk_host talk_username talk_app_password talk_pattern connect_talk talk_config_error payload js status i
-  username="${1:-}"
-  email="${2:-}"
-  password="${3:-}"
-  name="${4:-}"
-  admin="${5:-false}"
-  nextcloud_username="${6:-}"
-  nextcloud_app_password="${7:-}"
-  nexcloud_host="https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN"
-  nextcloud_url="${nexcloud_host}/remote.php/dav"
-  nextcloud_calendar="Personal"
-  timezone="$TZ"
-  default_location=""
-  default_conferencing_app=""
-  jitsi_url="https://$SUB_JITSI.$HOMESERVER_DOMAIN"
-  jitsi_path_pattern="caldiy-{uuid}"
-  talk_host="${nexcloud_host}"
-  talk_username="$nextcloud_username"
-  talk_app_password="$nextcloud_app_password"
-  talk_pattern="caldiy-{uuid}"
-  if [ -n "$jitsi_url" ]; then
-    while [ "${jitsi_url%/}" != "$jitsi_url" ]; do jitsi_url="${jitsi_url%/}"; done
-    case "$jitsi_url" in
-      http://*|https://*) connect_jitsi=true ;;
-      *) echo "CALDIY_JITSI_URL must start with http:// or https://" >&2; return 2 ;;
-    esac
-  else
-    connect_jitsi=false
-  fi
-  docker ps | grep -q nextcloud-app > /dev/null 2>&1
-  if [ $? -ne 0 ]; then
-    nextcloud_username=""
-    nextcloud_app_password=""
-  fi
-  talk_config_error=""
-  if [ -n "$talk_host" ]; then
-    while [ "${talk_host%/}" != "$talk_host" ]; do talk_host="${talk_host%/}"; done
-    case "$talk_host" in
-      http://*|https://*) ;;
-      *) echo "CALDIY_NEXTCLOUD_TALK_HOST must start with http:// or https://" >&2; return 2 ;;
-    esac
-    if [ -z "$talk_username" ] || [ -z "$talk_app_password" ]; then
-      connect_talk=false
-      talk_config_error="nextcloud talk username and app password must both be provided; skipping nextcloud talk integration"
-      echo "$talk_config_error" >&2
-    else
-      connect_talk=true
-    fi
-  else
-    connect_talk=false
-  fi
-  if [ -z "$username" ] || [ -z "$email" ] || [ -z "$password" ]; then
-    echo "usage: caldiy_provision_user <username> <email> <password> <admin:true|false> [name] [timezone] [nextcloud_username] [nextcloud_app_password] [nextcloud_url] [nextcloud_calendar]" >&2
-    return 2
-  fi
-  admin=$(printf '%s' "$admin" | tr '[:upper:]' '[:lower:]')
-  case "$admin" in
-    true|1|yes|admin) admin=true ;;
-    false|0|no|user) admin=false ;;
-    *) echo "admin must be true or false" >&2; return 2 ;;
-  esac
-  nextcloud_config_error=""
-  if [ -n "$nextcloud_username" ] && [ -n "$nextcloud_app_password" ]; then
-    connect_caldav=true
-  elif [ -n "$nextcloud_username" ] || [ -n "$nextcloud_app_password" ]; then
-    connect_caldav=false
-    nextcloud_config_error="nextcloud username and app password must both be provided; skipping caldav integration"
-    echo "$nextcloud_config_error" >&2
-  else
-    connect_caldav=false
-  fi
-  for i in $(seq 1 60); do
-    status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "caldiy-app" 2>/dev/null || true)
-    if [ "$status" = "healthy" ] || [ "$status" = "running" ]; then break; fi
-    sleep 2
-  done
-  if [ "$status" != "healthy" ] && [ "$status" != "running" ]; then
-    echo "container caldiy-app is not running" >&2
-    return 1
-  fi
-  if [ -z "$timezone" ]; then
-    timezone=$(docker exec "caldiy-app" printenv TZ 2>/dev/null || true)
-  fi
-  timezone="${timezone:-UTC}"
-  payload=$(printf '%s\0' "$username" "$email" "$password" "$admin" "$name" "$timezone" "$default_location" "$default_conferencing_app" "$nextcloud_username" "$nextcloud_app_password" "$nextcloud_url" "$nextcloud_calendar" "$connect_caldav" "$nextcloud_config_error" "$jitsi_url" "$jitsi_path_pattern" "$connect_jitsi" "$talk_host" "$talk_username" "$talk_app_password" "$talk_pattern" "$connect_talk" "$talk_config_error" | base64 | tr -d '\n')
-  read -r -d '' js <<'NODE' || true
-const { prisma } = require("@calcom/prisma");
-const bcrypt = require("bcryptjs");
-const { symmetricEncrypt, symmetricDecrypt } = require("@calcom/lib/crypto");
-const raw = Buffer.from(require("fs").readFileSync(0, "utf8"), "base64").toString("utf8");
-const [inputUsername, inputEmail, inputPassword, inputAdmin, inputName, inputTimeZone, inputLocation, inputDefaultApp, inputNcUsername, inputNcPassword, inputNcUrl, inputNcCalendar, inputNcConnect, inputNcConfigError, inputJitsiUrl, inputJitsiPathPattern, inputJitsiConnect, inputTalkHost, inputTalkUsername, inputTalkPassword, inputTalkPattern, inputTalkConnect, inputTalkConfigError] = raw.split("\0");
-const admin = inputAdmin === "true";
-const email = inputEmail.trim().toLowerCase();
-const slugify = (value) => value.toLowerCase().trim().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^.\p{L}\p{N}\p{Zs}]+/gu, "-").replace(/[\s_#]+/g, "-").replace(/^-+/, "").replace(/\.{2,}/g, ".").replace(/^\.+/, "").replace(/-+/g, "-").replace(/-+$/, "").replace(/\.*$/, "");
-const username = slugify(inputUsername);
-const reserved = new Set(["admin", "api", "apps", "auth", "availability", "bookings", "d", "embed", "enterprise", "event-types", "getting-started", "icons", "login", "logout", "maintenance", "more", "onboarding", "org", "payment", "refer", "reschedule", "settings", "signup", "team", "upgrade", "video"]);
-const timeZone = inputTimeZone || process.env.TZ || "UTC";
-const name = (inputName || "").trim() || username.split(/[-_.]+/).filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
-const passwordOk = (value, strict) => value.length >= (strict ? 15 : 7) && /[a-z]/.test(value) && /[A-Z]/.test(value) && /\d/.test(value);
-const fail = (message) => { throw new Error(message); };
-(async () => {
-  try {
-    if (!username || username.includes("+")) fail("invalid username");
-    if (reserved.has(username)) fail("username is reserved");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail("invalid email");
-    if (!passwordOk(inputPassword, admin)) fail(admin ? "admin password must be at least 15 characters and include upper, lower and a digit" : "password must be at least 7 characters and include upper, lower and a digit");
-    try { new Intl.DateTimeFormat("en", { timeZone }); } catch { fail("invalid timezone: " + timeZone); }
-    const jitsiConnect = inputJitsiConnect === "true";
-    let jitsiUrl = (inputJitsiUrl || "").trim().replace(/\/+$/, "");
-    const jitsiPathPattern = (inputJitsiPathPattern || "").trim() || "cal-{uuid}";
-    if (jitsiConnect) {
-      let parsedJitsiUrl;
-      try { parsedJitsiUrl = new URL(jitsiUrl); } catch { fail("invalid jitsi url"); }
-      if (parsedJitsiUrl.protocol !== "https:" && parsedJitsiUrl.protocol !== "http:") fail("jitsi url must be http or https");      if (parsedJitsiUrl.username || parsedJitsiUrl.password) fail("jitsi url must not include credentials");
-      if (parsedJitsiUrl.search || parsedJitsiUrl.hash) fail("jitsi url must not include a query or fragment");
-      jitsiUrl = parsedJitsiUrl.origin + parsedJitsiUrl.pathname.replace(/\/+$/, "");
-    }
-    const talkConnect = inputTalkConnect === "true";
-    let talkError = inputTalkConfigError || null;
-    let talkReady = false;
-    let talkUrl = (inputTalkHost || "").trim().replace(/\/+$/, "");
-    const talkUsername = (inputTalkUsername || "").trim();
-    const talkPassword = inputTalkPassword || "";
-    const talkPattern = (inputTalkPattern || "").trim() || "{uuid}";
-    let talkEncryptedKey = null;
-    let talkCredentialId = null;
-    if (talkConnect) {
-      try {
-        const encryptionKey = process.env.CALENDSO_ENCRYPTION_KEY || "";
-        if (!encryptionKey) throw new Error("CALENDSO_ENCRYPTION_KEY is not set");
-        if (!talkUsername) throw new Error("nextcloud talk username is empty");
-        if (!talkPassword) throw new Error("nextcloud talk app password is empty");
-        let parsedTalkUrl;
-        try { parsedTalkUrl = new URL(talkUrl); } catch { throw new Error("invalid nextcloud talk url"); }
-        if (parsedTalkUrl.protocol !== "https:" && parsedTalkUrl.protocol !== "http:") throw new Error("nextcloud talk url must be http or https");
-        if (parsedTalkUrl.username || parsedTalkUrl.password) throw new Error("nextcloud talk url must not include credentials");
-        if (parsedTalkUrl.search || parsedTalkUrl.hash) throw new Error("nextcloud talk url must not include a query or fragment");
-        talkUrl = parsedTalkUrl.origin + parsedTalkUrl.pathname.replace(/\/+$/, "");
-        const talkApp = await prisma.app.findUnique({ where: { slug: "nextcloudtalk" }, select: { enabled: true } });
-        if (!talkApp) throw new Error("nextcloudtalk app is not seeded");
-        const auth = "Basic " + Buffer.from(`${talkUsername}:${talkPassword}`).toString("base64");
-        const response = await fetch(`${talkUrl}/ocs/v2.php/cloud/user`, { headers: { Accept: "application/json", "OCS-APIRequest": "true", Authorization: auth } });
-        if (!response.ok) throw new Error("nextcloud talk authentication failed (" + response.status + ")");
-        talkEncryptedKey = symmetricEncrypt(JSON.stringify({ authType: "app-password", username: talkUsername, password: talkPassword, host: talkUrl }), encryptionKey);
-        talkReady = true;
-      } catch (error) {
-        talkError = error instanceof Error ? error.message : String(error);
-        console.warn("nextcloud talk integration skipped: " + talkError);
-      }
-    }
-    const hash = await bcrypt.hash(inputPassword, 12);
-    let jitsi = null;
-    const result = await prisma.$transaction(async (tx) => {
-      const byEmail = await tx.user.findUnique({ where: { email } });
-      const byUsername = await tx.user.findFirst({ where: { username, organizationId: null } });
-      if (byEmail && byEmail.organizationId) fail("email belongs to an organization member");
-      if (byEmail && byUsername && byEmail.id !== byUsername.id) fail("email and username belong to different users");
-      if (!byEmail && byUsername && byUsername.email !== email) fail("username already belongs to another email");
-      let user = byEmail || byUsername;
-      if (!user && !admin && (await tx.user.count()) === 0) fail("no admin exists; provision the admin first");
-      const wasAdmin = user?.role === "ADMIN";
-      if (user) {
-        user = await tx.user.update({ where: { id: user.id }, data: { username, email, name, role: admin || wasAdmin ? "ADMIN" : "USER", timeZone, completedOnboarding: true, emailVerified: user.emailVerified || new Date(), identityProvider: "CAL", creationSource: "WEBAPP", locale: user.locale || "en", weekStart: user.weekStart || "Sunday", timeFormat: user.timeFormat || 12 } });      } else {
-        user = await tx.user.create({ data: { username, email, name, role: admin ? "ADMIN" : "USER", timeZone, completedOnboarding: true, emailVerified: new Date(), identityProvider: "CAL", creationSource: "WEBAPP", locale: "en", weekStart: "Sunday", timeFormat: 12 } });
-      }
-      await tx.userPassword.upsert({ where: { userId: user.id }, update: { hash }, create: { userId: user.id, hash } });
-      let schedule = user.defaultScheduleId ? await tx.schedule.findFirst({ where: { id: user.defaultScheduleId, userId: user.id } }) : null;
-      if (!schedule) schedule = await tx.schedule.findFirst({ where: { userId: user.id }, orderBy: { id: "asc" } });
-      if (!schedule) schedule = await tx.schedule.create({ data: { userId: user.id, name: "Working hours", timeZone, availability: { createMany: { data: [{ days: [1, 2, 3, 4, 5], startTime: new Date("1970-01-01T09:00:00.000Z"), endTime: new Date("1970-01-01T17:00:00.000Z") }] } } } });
-      if (!schedule.timeZone) await tx.schedule.update({ where: { id: schedule.id }, data: { timeZone } });
-      if (user.defaultScheduleId !== schedule.id) user = await tx.user.update({ where: { id: user.id }, data: { defaultScheduleId: schedule.id } });
-      if (talkReady) {
-        const talkApp = await tx.app.findUnique({ where: { slug: "nextcloudtalk" }, select: { keys: true } });
-        if (!talkApp) fail("nextcloudtalk app is not seeded");
-        const talkKeys = talkApp.keys && typeof talkApp.keys === "object" && !Array.isArray(talkApp.keys) ? talkApp.keys : {};
-        await tx.app.update({ where: { slug: "nextcloudtalk" }, data: { enabled: true, keys: { ...talkKeys, nextcloudTalkHost: talkUrl, nextcloudTalkPattern: talkPattern } } });
-        const existingTalkCredentials = await tx.credential.findMany({ where: { userId: user.id, type: "nextcloudtalk_video", appId: "nextcloudtalk" }, orderBy: { id: "asc" }, select: { id: true } });
-        if (existingTalkCredentials.length) {
-          talkCredentialId = existingTalkCredentials[0].id;
-          await tx.credential.update({ where: { id: talkCredentialId }, data: { key: talkEncryptedKey, encryptedKey: null, invalid: false, type: "nextcloudtalk_video", appId: "nextcloudtalk" } });
-        } else {
-          const created = await tx.credential.create({ data: { type: "nextcloudtalk_video", key: talkEncryptedKey, encryptedKey: null, userId: user.id, appId: "nextcloudtalk", invalid: false }, select: { id: true } });
-          talkCredentialId = created.id;
-        }
-      }
-      if ((await tx.eventType.count({ where: { userId: user.id } })) === 0) {
-        const locations = inputLocation ? [{ type: inputLocation }] : talkReady && talkCredentialId ? [{ type: "integrations:nextcloudtalk_conferencing", credentialId: talkCredentialId }] : jitsiConnect ? [{ type: "integrations:jitsi" }] : process.env.DAILY_API_KEY ? [{ type: "integrations:daily" }] : [];
-        const defaults = [{ title: "15 min meeting", slug: "15min", length: 15 }, { title: "30 min meeting", slug: "30min", length: 30 }, { title: "Secret meeting", slug: "secret", length: 15, hidden: true }];
-        for (const eventType of defaults) await tx.eventType.create({ data: { ...eventType, userId: user.id, users: { connect: { id: user.id } }, locations } });
-      }
-      if (inputDefaultApp) {
-        if (inputDefaultApp !== "daily-video" || !process.env.DAILY_API_KEY) {
-          console.warn("Skipping default conferencing app; only daily-video with DAILY_API_KEY is auto-supported");
-        } else {
-          const metadata = user.metadata && typeof user.metadata === "object" && !Array.isArray(user.metadata) ? user.metadata : {};
-          await tx.user.update({ where: { id: user.id }, data: { metadata: { ...metadata, defaultConferencingApp: { appSlug: "daily-video", appLink: "" } } } });
-        }
-      }
-      if (jitsiConnect) {
-        const jitsiApp = await tx.app.findUnique({ where: { slug: "jitsi" }, select: { enabled: true, keys: true } });
-        if (!jitsiApp) fail("jitsi app is not seeded");
-        const jitsiKeys = jitsiApp.keys && typeof jitsiApp.keys === "object" && !Array.isArray(jitsiApp.keys) ? jitsiApp.keys : {};
-        await tx.app.update({ where: { slug: "jitsi" }, data: { enabled: true, keys: { ...jitsiKeys, jitsiHost: jitsiUrl, jitsiPathPattern } } });
-        let jitsiCredential = await tx.credential.findFirst({ where: { userId: user.id, type: "jitsi_video" }, select: { id: true } });
-        if (!jitsiCredential) jitsiCredential = await tx.credential.create({ data: { type: "jitsi_video", appId: "jitsi", key: {}, userId: user.id, invalid: false }, select: { id: true } });
-        jitsi = { credentialId: jitsiCredential.id, host: jitsiUrl, pathPattern: jitsiPathPattern };
-      }
-      return { id: user.id, username: user.username, email: user.email, role: user.role, scheduleId: schedule.id };
-    });
-    let caldav = null;
-    let caldavError = inputNcConfigError || null;
-    if (inputNcConnect === "true") {
-      caldavError = null;
-      try {
-        const encryptionKey = process.env.CALENDSO_ENCRYPTION_KEY || "";
-        if (!encryptionKey) throw new Error("CALENDSO_ENCRYPTION_KEY is not set");
-        const ncUrl = (inputNcUrl || "").trim();
-        let parsedUrl;
-        try { parsedUrl = new URL(ncUrl); } catch { throw new Error("invalid nextcloud url"); }
-        if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") throw new Error("nextcloud url must be http or https");
-        const ncUsername = (inputNcUsername || "").trim();
-        if (!ncUsername) throw new Error("nextcloud username is empty");
-        if (!inputNcPassword) throw new Error("nextcloud app password is empty");
-        const encryptedKey = symmetricEncrypt(JSON.stringify({ username: ncUsername, password: inputNcPassword, url: ncUrl }), encryptionKey);
-        const { BuildCalendarService } = require("@calcom/app-store/caldavcalendar/lib");
-        const service = BuildCalendarService({ id: 0, key: encryptedKey, type: "caldav_calendar", appId: "caldav-calendar", userId: result.id, user: { email } });
-        const calendars = await service.listCalendars();
-        if (!calendars.length) throw new Error("no VEVENT calendars found");
-        const wanted = (inputNcCalendar || "Personal").trim() || "Personal";
-        const byUrl = calendars.find((c) => c.externalId === wanted);
-        const byName = calendars.find((c) => (c.name || "").toLowerCase() === wanted.toLowerCase());
-        const byPersonal = calendars.find((c) => { try { return /\/personal\/?$/i.test(new URL(c.externalId).pathname); } catch { return false; } });
-        const calendar = byUrl || byName || (wanted.toLowerCase() === "personal" ? byPersonal : undefined);
-        if (!calendar) throw new Error('calendar "' + wanted + '" not found; available: ' + calendars.map((c) => c.name || c.externalId).join(", "));
-        const normalizedUrl = ncUrl.replace(/\/+$/, "");
-        caldav = await prisma.$transaction(async (tx) => {
-          const app = await tx.app.findUnique({ where: { slug: "caldav-calendar" }, select: { enabled: true } });
-          if (!app) throw new Error("caldav-calendar app is not seeded");
-          if (!app.enabled) await tx.app.update({ where: { slug: "caldav-calendar" }, data: { enabled: true } });
-          const existingCredentials = await tx.credential.findMany({ where: { userId: result.id, type: "caldav_calendar" }, select: { id: true, key: true } });
-          let credentialId = null;
-          for (const credential of existingCredentials) {
-            if (typeof credential.key !== "string") continue;
-            try {
-              const data = JSON.parse(symmetricDecrypt(credential.key, encryptionKey));
-              if (typeof data?.url === "string" && data.url.replace(/\/+$/, "") === normalizedUrl) { credentialId = credential.id; break; }
-            } catch {}
-          }
-          if (credentialId) {
-            await tx.credential.update({ where: { id: credentialId }, data: { key: encryptedKey, encryptedKey: null, appId: "caldav-calendar", type: "caldav_calendar", invalid: false } });
-          } else {
-            const created = await tx.credential.create({ data: { type: "caldav_calendar", key: encryptedKey, encryptedKey: null, userId: result.id, appId: "caldav-calendar", invalid: false } });
-            credentialId = created.id;
-          }
-          const existingSelection = await tx.selectedCalendar.findFirst({ where: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, eventTypeId: null }, select: { id: true } });
-          if (existingSelection) {
-            await tx.selectedCalendar.update({ where: { id: existingSelection.id }, data: { credentialId } });
-          } else {
-            await tx.selectedCalendar.create({ data: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, credentialId } });
-          }
-          await tx.destinationCalendar.upsert({
-            where: { userId: result.id },
-            update: { integration: "caldav_calendar", externalId: calendar.externalId, primaryEmail: null, credentialId, delegationCredentialId: null },
-            create: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, primaryEmail: null, credentialId },
-          });
-          return { credentialId, calendar: calendar.name || calendar.externalId, externalId: calendar.externalId, selected: true, destination: true };
-        });
-      } catch (error) {
-        caldavError = error instanceof Error ? error.message : String(error);
-        console.warn("caldav integration skipped: " + caldavError);
-      }
-    }
-    const nextcloudTalk = talkCredentialId ? { credentialId: talkCredentialId, host: talkUrl, pattern: talkPattern } : null;
-    console.log(JSON.stringify({ ...result, jitsi, nextcloudTalk, nextcloudTalkError: talkError, caldav, caldavError }));
-  } catch (error) {
-    console.error("provision failed: " + (error instanceof Error ? error.message : String(error)));
-    process.exitCode = 1;
-  } finally {
-    await prisma.$disconnect();
-  }
-})();
-NODE
-  printf '%s' "$payload" | docker exec -i "caldiy-app" npx ts-node --transpile-only -e "$js"
 }
 
 function performUpdateCalDiy()
@@ -126190,10 +125994,10 @@ function outputAllScriptServerScripts()
   hs_new_decrypt_password_prompt="Getting new config decrypt password..."
   hs_confirm_decrypt_password_prompt="Confirming new config decrypt password..."
   password_regex="^[a-zA-Z0-9(~!@#%^&*_+=<>?.,)-]+$"
-  password_regex_w_min8="^[a-zA-Z0-9(~!@#%^&*_+=<>?.,)-]{8,}$"
-  password_regex_w_min16="^[a-zA-Z0-9(~!@#%^&*_+=<>?.,)-]{16,}$"
-  password_text_description_w_min8="Must be letters, numbers, and/or (~!@#%^&*_+=<>?.,)- (>8 chars)"
-  password_text_description_w_min16="Must be letters, numbers, and/or (~!@#%^&*_+=<>?.,)- (>16 chars)"
+  password_regex_w_min8="^(?=.*[A-Z])(?=.*[a-z])(?=.*\d)[a-zA-Z0-9()~!@#%^&*_+=<>?.,-]{8,}$"
+  password_regex_w_min16="^(?=.*[A-Z])(?=.*[a-z])(?=.*\d)[a-zA-Z0-9()~!@#%^&*_+=<>?.,-]{16,}$"
+  password_text_description_w_min8="Must be upper/lower letters, numbers, and/or ()~!@#%^&*_+=<>?.,- (>=8 chars)"
+  password_text_description_w_min16="Must be upper/lower letters, numbers, and/or ()~!@#%^&*_+=<>?.,- (>=16 chars)"
   password_min_len=8
   password_max_len=64
   password_special_chars="(~!@#%^&*_+=<>?.,)-"
@@ -127060,7 +126864,7 @@ emailaddr=\$(getArgumentValue emailaddr "\$@")
 
 set +e
 echo "Emailing Vaultwarden import template to user..."
-emailUserVaultwardenCredentials "\$username" "\$emailaddr"
+emailUserVaultwardenCredentials "\$username" "\$emailaddr" "abcdefg"
 set -e
 performExitFunctions false
 
@@ -137511,9 +137315,9 @@ function installCaddy()
   ca_url=$6
   ca_subdomain=$7
   ca_ip=$8
-  priv_ip_net="$9"
-  add_rip="${10}"
-  rs_vpn_ip="${11}"
+  rs_vpn_ip="$9"
+  priv_ip_net="${10}"
+  add_rip="${11}"
   caddy_net_name=caddy-$net_name
   checkDeleteStackAndDirectory $caddy_net_name "Caddy"
   cdRes=$?
@@ -138152,7 +137956,7 @@ function installHostInterfaceCaddy()
 {
   interface_name="$1"
   interface_ip="$2"
-  installCaddy home-$interface_name home $(getHSHostIPVarName $interface_name) "$interface_ip" home na na na $(getHSHostSubnetVarName $interface_name) "$(getNonPrivateConnectingIP)" na
+  installCaddy home-$interface_name home $(getHSHostIPVarName $interface_name) "$interface_ip" home na na na na $(getHSHostSubnetVarName $interface_name) "$(getNonPrivateConnectingIP)"
 }
 
 function convertDomainStringForCaddySnippet()
