@@ -24907,12 +24907,12 @@ EOFSC
     NEXTCLOUD_ADMIN_APP_PASSWORD=$(docker exec -u www-data -e NC_PASS="$NEXTCLOUD_ADMIN_PASSWORD" nextcloud-app php occ user:auth-tokens:add --name="HSHQ" --password-from-env "$NEXTCLOUD_ADMIN_USERNAME" | tail -n 1)
     updateConfigVar NEXTCLOUD_ADMIN_APP_PASSWORD "$NEXTCLOUD_ADMIN_APP_PASSWORD"
   fi
-  docker exec -u www-data nextcloud-app php occ config:system:delete trusted_proxies
-  docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 0 --value=$DOCKER_NETWORK_RESERVED_RANGE
+  docker exec -u www-data nextcloud-app php occ config:system:delete trusted_proxies > /dev/null 2>&1
+  docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 0 --value=$DOCKER_NETWORK_RESERVED_RANGE > /dev/null 2>&1
   if ! [ -z "$RELAYSERVER_WG_SV_IP" ]; then
-    docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 1 --value=${RELAYSERVER_WG_SV_IP}/32
+    docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 1 --value=${RELAYSERVER_WG_SV_IP}/32 > /dev/null 2>&1
   fi
-  docker exec -u www-data nextcloud-app php occ --no-warnings config:system:set serverid --value=1
+  docker exec -u www-data nextcloud-app php occ --no-warnings config:system:set serverid --value=1 > /dev/null 2>&1
 }
 
 function getNextHSVPNRoutingTable()
