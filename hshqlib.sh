@@ -1,5 +1,5 @@
 #!/bin/bash
-HSHQ_LIB_SCRIPT_VERSION=250
+HSHQ_LIB_SCRIPT_VERSION=251
 LOG_LEVEL=info
 
 # Copyright (C) 2023 HomeServerHQ <drdoug@homeserverhq.com>
@@ -3226,7 +3226,6 @@ function updateLogrotateConfig()
     notifempty
 }
 EOFLR
-  
   sudo systemctl restart logrotate
   if ! [ -z "$ulrc_curE" ]; then
     set -e
@@ -5773,6 +5772,9 @@ function prepSvcsHostedVPN()
   echo "Updating Portainer and Jitsi..."
   updateSvcsIPChanges
   set +e
+  if ! [ -z "$RELAYSERVER_WG_SV_IP" ]; then
+    docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 1 --value=${RELAYSERVER_WG_SV_IP}/32
+  fi
   echo "Updating IP tables..."
   checkUpdateAllIPTables prepSvcsHostedVPN
 }
@@ -9155,8 +9157,6 @@ services:
     ports:
       - "$RELAYSERVER_PORTAINER_LOCAL_HTTPS_PORT:9443"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /var/run/docker.sock:/var/run/docker.sock
       - \$RELAYSERVER_HSHQ_STACKS_DIR/portainer:/data
       - \$RELAYSERVER_HSHQ_SSL_DIR/portainer.crt:/certs/portainer.crt
@@ -9246,8 +9246,6 @@ services:
       - "53:53/tcp"
       - "53:53/udp"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -9563,8 +9561,6 @@ services:
       - mail-relay-redis
       - mail-relay-unbound
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -9606,8 +9602,6 @@ services:
       - mail-relay-unbound
       - mail-relay-postfix
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -9627,8 +9621,6 @@ services:
       dock-mailrelay-net:
         ipv4_address: \\\${SUBNET_PREFIX}.253
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \\\${PORTAINER_RELAYSERVER_HSHQ_STACKS_DIR}/mail-relay/unbound/mailhosts.conf:/opt/unbound/etc/unbound/a-records.conf:ro
       - \\\${PORTAINER_RELAYSERVER_HSHQ_STACKS_DIR}/mail-relay/unbound/forward-records.conf:/opt/unbound/etc/unbound/forward-records.conf:ro
 
@@ -9644,8 +9636,6 @@ services:
 #      - dock-ext-net
 #      - dock-mailrelay-net
 #    volumes:
-#      - /etc/localtime:/etc/localtime:ro
-#      - /etc/timezone:/etc/timezone:ro
 #      - v-mail-relay-clamav:/var/lib/clamav
 
   mail-relay-redis:
@@ -9659,9 +9649,6 @@ services:
       --appendonly no
     networks:
       - dock-mailrelay-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   caddy-certs:
@@ -10134,8 +10121,6 @@ services:
     cap_add:
       - NET_ADMIN
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/wireguard:/etc/wireguard
       - \\\${PORTAINER_RELAYSERVER_HSHQ_STACKS_DIR}/wireguard/wgportal:/app/data
 EOFWP
@@ -10191,8 +10176,6 @@ services:
       cdns-user1-net:
         ipv4_address: \\\${CLIENTDNS_SUBNET_PREFIX}.253
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \\\${PORTAINER_RELAYSERVER_HSHQ_STACKS_DIR}/wireguard/clientdns/dnsmasq.conf:/etc/dnsmasq.conf
     environment:
       - HTTP_USER=$RELAYSERVER_CLIENTDNS_ADMIN_USERNAME
@@ -10212,8 +10195,6 @@ services:
     sysctls:
       - net.ipv4.conf.all.src_valid_mark=1
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \\\${PORTAINER_RELAYSERVER_HSHQ_STACKS_DIR}/wireguard/clientdns/Corefile:/config/coredns/Corefile:ro
       - \\\${PORTAINER_RELAYSERVER_HSHQ_STACKS_DIR}/wireguard/clientdns/rsClientDNS.conf:/config/wg0.conf
 
@@ -10306,8 +10287,6 @@ services:
     networks:
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \\\${PORTAINER_RELAYSERVER_HSHQ_STACKS_DIR}/filebrowser/filebrowser.json:/.filebrowser.json
       - \\\${PORTAINER_RELAYSERVER_HSHQ_STACKS_DIR}/filebrowser/srv:/srv
       - \\\${PORTAINER_RELAYSERVER_HSHQ_STACKS_DIR}/filebrowser/db:/database
@@ -10374,8 +10353,6 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -10396,8 +10373,6 @@ services:
       dock-proxy-net:
         ipv4_address: \\\${NET_WEBPROXY_SUBNET_PREFIX}.253
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -10441,6 +10416,12 @@ EOFDM
   email $CERTS_EMAIL_ADDRESS
   acme_ca https://acme.zerossl.com/v2/DV90
   renew_interval {\\\$CERT_RENEW_INTERVAL}
+  # If Cloudflare is added:
+  # servers {
+  #   trusted_proxies static <Cloudflare IPv4/IPv6 ranges>
+  #   client_ip_headers Cf-Connecting-Ip X-Forwarded-For
+  #   trusted_proxies_strict
+  # }
 }
 
 (rip-private) {
@@ -10470,13 +10451,15 @@ EOFDM
 (base-header) {
   header {
     Referrer-Policy "strict-origin-when-cross-origin"
-    Strict-Transport-Security "max-age=31536000;"
-    X-XSS-Protection "1; mode=block"
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
     X-Content-Type-Options "nosniff"
+    X-Frame-Options "SAMEORIGIN"
     X-Robots-Tag "noindex, nofollow"
-    -Server
     Cross-Origin-Opener-Policy "same-origin"
+    Cross-Origin-Resource-Policy "same-site"
     Permissions-Policy "camera=(self), microphone=(self), geolocation=(self), payment=(), usb=()"
+    -Server
+    -X-XSS-Protection
     -Access-Control-Allow-Origin
     -Access-Control-Allow-Credentials
     -Access-Control-Allow-Methods
@@ -10507,6 +10490,9 @@ EOFDM
   transport http {
     resolvers {\\\$NET_WEBPROXY_SUBNET_PREFIX}.253:53
   }
+  header_up X-Forwarded-For {client_ip}
+  header_up X-Real-IP {client_ip}
+  header_up -Cf-Connecting-Ip
 }
 
 # This obtains/maintains the external ZeroSSL certificate for the postfix mail relay
@@ -10650,8 +10636,6 @@ services:
       - dock-ext-net
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -10755,8 +10739,6 @@ services:
       - PUID=0
       - PGID=0
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -10797,8 +10779,6 @@ services:
       - "$SYNCTHING_DISC_PORT:$SYNCTHING_DISC_PORT/udp"
       - "127.0.0.1:$SYNCTHING_LOCAL_WEB_PORT:$SYNCTHING_LOCAL_WEB_PORT"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -11213,7 +11193,7 @@ function connectVPN()
   fi
   updateSvcsIPChanges
   # Add new Caddy container.
-  installCaddy $ifaceName $primary_string $ifaceName $client_ip $ca_abbrev $ca_url $ca_subdomain $ca_ip
+  installCaddy "$ifaceName" "$primary_string" "$ifaceName" "$client_ip" "$ca_abbrev" "$ca_url" "$ca_subdomain" "$ca_ip" "$rs_vpn_ip" na na
   if [ $is_primary = 1 ] && [ "$PRIMARY_VPN_SETUP_TYPE" = "join" ]; then
     updateMailuStackRelayHost
   fi
@@ -21446,6 +21426,12 @@ function checkUpdateVersion()
     HSHQ_VERSION=250
     updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
   fi
+  if [ $HSHQ_VERSION -lt 251 ]; then
+    echo "Updating to Version 251..."
+    version251Update
+    HSHQ_VERSION=251
+    updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
+  fi
   if [ $HSHQ_VERSION -lt $HSHQ_LIB_SCRIPT_VERSION ]; then
     echo "Updating to Version $HSHQ_LIB_SCRIPT_VERSION..."
     HSHQ_VERSION=$HSHQ_LIB_SCRIPT_VERSION
@@ -21636,8 +21622,6 @@ services:
       - "$MAILU_PORT_6:$MAILU_PORT_6"
       - "$MAILU_PORT_7:$MAILU_PORT_7"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -21656,9 +21640,6 @@ services:
     networks:
       dock-mailu-ext-net:
         ipv4_address: \${SUBNET_PREFIX}.253
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   redis:
     image: $IMG_REDIS
@@ -21670,9 +21651,6 @@ services:
       --appendonly no
     networks:
       - dock-mailu-ext-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   admin:
     image: $IMG_MAILU_ADMIN
@@ -21690,8 +21668,6 @@ services:
     depends_on:
       - redis
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/data:/data
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/dkim:/dkim
 
@@ -21711,8 +21687,6 @@ services:
     depends_on:
       - front
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/mail:/mail
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/overrides/dovecot:/overrides:ro
 
@@ -21732,8 +21706,6 @@ services:
     depends_on:
       - front
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/mailqueue:/queue
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/certs:/certs
       - \${PORTAINER_HSHQ_SSL_DIR}/mail.crt:/certs/mail.crt:ro
@@ -21749,9 +21721,6 @@ services:
       - no-new-privileges:true
     networks:
       - dock-mailu-int-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   antispam:
     image: $IMG_MAILU_ANTISPAM
@@ -21774,8 +21743,6 @@ services:
     depends_on:
       - front
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/filter:/var/lib/rspamd
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/overrides/rspamd:/etc/rspamd/override.d
 
@@ -21804,8 +21771,6 @@ $is_antivirus_commented_out      - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/filter:/d
     networks:
       - dock-mailu-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/dav:/data
 
   fetchmail:
@@ -21818,8 +21783,6 @@ $is_antivirus_commented_out      - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/filter:/d
     networks:
       - dock-mailu-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/data/fetchmail:/data
 
   webmail:
@@ -21834,8 +21797,6 @@ $is_antivirus_commented_out      - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/filter:/d
     depends_on:
       - imap
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/webmail:/data
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/overrides/roundcube:/overrides:ro
 
@@ -21880,8 +21841,6 @@ services:
       cdns-${cdns_stack_name}-net:
         ipv4_address: \${CLIENTDNS_SUBNET_PREFIX}.253
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/clientdns-${cdns_stack_name}/dnsmasq.conf:/etc/dnsmasq.conf
     environment:
       - HTTP_USER=$CLIENTDNS_USER1_ADMIN_USERNAME
@@ -21901,8 +21860,6 @@ services:
     sysctls:
       - net.ipv4.conf.all.src_valid_mark=1
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/clientdns-${cdns_stack_name}/Corefile:/config/coredns/Corefile:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/clientdns-${cdns_stack_name}/clientdns-${cdns_stack_name}.conf:/config/wg0.conf
 
@@ -23693,7 +23650,7 @@ EOFRS
     # Reinsatll caddy-home stack
     deleteStack caddy-home
     sudo mv $HSHQ_STACKS_DIR/caddy-home $HSHQ_STACKS_DIR/caddy-home-$HOMESERVER_HOST_PRIMARY_INTERFACE_NAME
-    outputConfigCaddy home-$HOMESERVER_HOST_PRIMARY_INTERFACE_NAME caddy-home-$HOMESERVER_HOST_PRIMARY_INTERFACE_NAME home $(getHSHostIPVarName $HOMESERVER_HOST_PRIMARY_INTERFACE_NAME) $HOMESERVER_HOST_PRIMARY_INTERFACE_IP home na na na "$(getHSHostSubnetVarName $HOMESERVER_HOST_PRIMARY_INTERFACE_NAME)" "$(getNonPrivateConnectingIP)"
+    outputConfigCaddy home-$HOMESERVER_HOST_PRIMARY_INTERFACE_NAME caddy-home-$HOMESERVER_HOST_PRIMARY_INTERFACE_NAME home $(getHSHostIPVarName $HOMESERVER_HOST_PRIMARY_INTERFACE_NAME) $HOMESERVER_HOST_PRIMARY_INTERFACE_IP home na na na "$(getHSHostSubnetVarName $HOMESERVER_HOST_PRIMARY_INTERFACE_NAME)" "$(getNonPrivateConnectingIP)" na
     installStack caddy-home-$HOMESERVER_HOST_PRIMARY_INTERFACE_NAME caddy-home-$HOMESERVER_HOST_PRIMARY_INTERFACE_NAME "serving initial configuration" $HOME/caddy-home-$HOMESERVER_HOST_PRIMARY_INTERFACE_NAME.env
   fi
   echo "Updating boot services..."
@@ -24885,6 +24842,79 @@ function version250Update()
   outputCaddyHeaders
 }
 
+function version251Update()
+{
+  sudo env FIX_PATH="$HSHQ_STACKS_DIR/portainer/compose" bash <<'EOFFP'
+[ -d "$FIX_PATH" ] || { echo "FIX_PATH not found: $FIX_PATH" >&2; exit 1; }
+
+find "$FIX_PATH" -type f \( -name '*.yml' -o -name '*.yaml' \) -print0 |
+while IFS= read -r -d '' f; do
+  mapfile -t lines < "$f"
+  out=()
+  changed=0
+
+  # 1) remove the two timezone mount lines
+  for ((i=0; i<${#lines[@]}; i++)); do
+    line="${lines[i]}"
+    if [[ "$line" == *'/etc/localtime:/etc/localtime:ro'* || "$line" == *'/etc/timezone:/etc/timezone:ro'* ]]; then
+      changed=1
+      continue
+    fi
+    out+=("$line")
+  done
+
+  # 2) remove volumes: keys that no longer have a list item
+  lines=("${out[@]}")
+  out=()
+  for ((i=0; i<${#lines[@]}; i++)); do
+    line="${lines[i]}"
+    if [[ "$line" =~ ^[[:space:]]*volumes:[[:space:]]*$ ]]; then
+      nxt="${lines[i+1]}"
+      if [[ -n "$nxt" && "$nxt" =~ ^[[:space:]]*- ]] || [[ "$nxt" =~ ^[[:space:]]*(v-|caddy) ]]; then
+        out+=("$line")
+      else
+        changed=1
+      fi
+    else
+      out+=("$line")
+    fi
+  done
+
+  if ((changed)); then
+    printf '%s\n' "${out[@]}" > "$f"
+  fi
+done
+EOFFP
+  sudo sed -i '\#/etc/localtime:/etc/localtime:ro#d; \#/etc/timezone:/etc/timezone:ro#d' $HSHQ_STACKS_DIR/portainer/docker-compose.yml
+  outputCaddyHeaders
+  restartAllCaddyContainers
+  sudo tee /etc/logrotate.d/suricata >/dev/null <<EOFSC
+/var/log/suricata/*.log /var/log/suricata/*.json {
+    daily
+    rotate 7
+    compress
+    delaycompress
+    missingok
+    notifempty
+    sharedscripts
+    postrotate
+        docker exec suricata-app suricatasc -c reopen-log-files >/dev/null 2>&1 || true
+    endscript
+}
+EOFSC
+  docker ps | grep -q nextcloud-app > /dev/null 2>&1
+  if [ $? -eq 0 ] && [ -z "$NEXTCLOUD_ADMIN_APP_PASSWORD" ]; then
+    NEXTCLOUD_ADMIN_APP_PASSWORD=$(docker exec -u www-data -e NC_PASS="$NEXTCLOUD_ADMIN_PASSWORD" nextcloud-app php occ user:auth-tokens:add --name="HSHQ" --password-from-env "$NEXTCLOUD_ADMIN_USERNAME" | tail -n 1)
+    updateConfigVar NEXTCLOUD_ADMIN_APP_PASSWORD "$NEXTCLOUD_ADMIN_APP_PASSWORD"
+  fi
+  docker exec -u www-data nextcloud-app php occ config:system:delete trusted_proxies > /dev/null 2>&1
+  docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 0 --value=$DOCKER_NETWORK_RESERVED_RANGE > /dev/null 2>&1
+  if ! [ -z "$RELAYSERVER_WG_SV_IP" ]; then
+    docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 1 --value=${RELAYSERVER_WG_SV_IP}/32 > /dev/null 2>&1
+  fi
+  docker exec -u www-data nextcloud-app php occ --no-warnings config:system:set serverid --value=1 > /dev/null 2>&1
+}
+
 function getNextHSVPNRoutingTable()
 {
   curTableList=($(sqlite3 $HSHQ_DB "select VPNRoutingTable from hsvpn_connections where CA_IP is not null;"))
@@ -25863,6 +25893,7 @@ function fixInterfaceNames()
     curCA_URL=$(sqlite3 $HSHQ_DB "select CA_URL from hsvpn_connections where ID = '$curVPNID';")
     curCA_Subdomain=$(sqlite3 $HSHQ_DB "select CA_Subdomain from hsvpn_connections where ID = '$curVPNID';")
     curCA_IP=$(sqlite3 $HSHQ_DB "select CA_IP from hsvpn_connections where ID = '$curVPNID';")
+    curCA_vpn_ip=$(sqlite3 $HSHQ_DB "select RS_VPN_IP from hsvpn_connections where ID = '$curVPNID';")
     primary_string=other
     if [ $curIsPrimary = 1 ]; then
       primary_string=primary
@@ -25880,7 +25911,7 @@ function fixInterfaceNames()
       if [ $? -eq 0 ]; then
         deleteStack caddy-${old_vpn_name}
         sudo mv $HSHQ_STACKS_DIR/caddy-${old_vpn_name} $HSHQ_STACKS_DIR/caddy-${new_vpn_name}
-        outputConfigCaddy ${new_vpn_name} caddy-${new_vpn_name} $primary_string ${new_vpn_name} $curIP $curCA_abbrev $curCA_URL $curCA_Subdomain $curCA_IP
+        outputConfigCaddy ${new_vpn_name} caddy-${new_vpn_name} $primary_string ${new_vpn_name} $curIP $curCA_abbrev $curCA_URL $curCA_Subdomain $curCA_IP  "$curCA_vpn_ip"
         installStack caddy-${new_vpn_name} caddy-${new_vpn_name} "serving initial configuration" $HOME/caddy-${new_vpn_name}.env
       fi
       sudo sqlite3 $HSHQ_DB "update connections set InterfaceName = '${new_vpn_name}' where InterfaceName = '${old_vpn_name}';"
@@ -30787,6 +30818,10 @@ function addPrimaryUser()
     newuser_ragflow_api_key="$RAGFLOW_TEAM_API_KEY"
   fi
   set +e
+  if [ $(checkValidPassword "$addPUPassword" 8) = "false" ]; then
+    echo "Could not add user, password must have at least 8 characters and include upper, lower, and a digit."
+    return 1
+  fi
   newuser_mailu_app_password=abcd
   newuser_nextcloud_app_password=abcd
   newuser_paperless_apitoken=abcd
@@ -30891,7 +30926,8 @@ EOFAU
   newuser_mdcollab_api_key=$(addPrimaryUsermdCollab "$addPUUID" "${addPUFirstName} ${addPULastName}" $addPUEmailAddress)
   newuser_mealie_api_key=$(addPrimaryUserMealie "$addPUUID" "${addPUFirstName} ${addPULastName}" $addPUEmailAddress false)
   newuser_presenton_api_key=$(addPrimaryUserPresenton "$addPUUID" "$addPUPassword")
-  newuser_twenty_api_key=$(addPrimaryUserTwenty "$addPUUID" "$addPUEmailAddress" "$addPUPassword" "$addPUFirstName" "$addPULastName" "$newuser_mailu_app_password")
+  newuser_twenty_api_key=$(addPrimaryUserTwenty "$addPUUID" "$addPUEmailAddress" "$addPUPassword" "$addPUFirstName" "$addPULastName" "$newuser_mailu_app_password" "$newuser_nextcloud_app_password")
+  addPrimaryUserCalDiy "$addPUUID" "$addPUEmailAddress" "$addPUPassword" "${addPUFirstName} ${addPULastName}" false "$addPUUID" "$newuser_nextcloud_app_password"
   if ! [ "$addPUIsLDAPAdmin" = "true" ]; then
     newuser_ragflow_api_key=$(addPrimaryUserRAGFlow "$addPUEmailAddress" "$addPUFirstName $addPULastName" "$addPUPassword")
   fi
@@ -30953,7 +30989,7 @@ EOFIM
   fi
   if ! [ "$addPUIsLDAPAdmin" = "true" ]; then
     echo "Sending Vaultwarden template to ${addPUUID}@${HOMESERVER_DOMAIN}..."
-    emailUserVaultwardenCredentials "$addPUUID" "$addPUEmailAddress"
+    emailUserVaultwardenCredentials "$addPUUID" "$addPUEmailAddress" "$addPUPassword"
   fi
   echo "Primary user succesfully added!"
 }
@@ -31036,7 +31072,8 @@ function addPrimaryUserNextcloud()
     return
   fi
   docker exec -u www-data nextcloud-app php occ mail:account:create "$addUserNext_uid" "$addUserNext_proper" "$addUserNext_email" "mailu-front" 993 ssl "$addUserNext_email" "$addUserNext_emailpw" "mailu-front" 465 ssl "$addUserNext_email" "$addUserNext_emailpw" > /dev/null 2>&1
-  newuser_nextcloud_app_password=$(docker exec -u www-data nextcloud-app sh -c "export NC_PASS=$addUserNext_password && php occ user:auth-tokens:add --password-from-env $addUserNext_uid | tail -n 1")
+  docker exec -u www-data nextcloud-app php occ mail:repair:tags > /dev/null 2>&1
+  newuser_nextcloud_app_password=$(docker exec -u www-data -e NC_PASS="$addUserNext_password" nextcloud-app php occ user:auth-tokens:add --name="HSHQ" --password-from-env "$addUserNext_uid" | tail -n 1)
 }
 
 function addPrimaryUserPaperless()
@@ -31116,7 +31153,7 @@ function addPrimaryUserAutoKB()
   akbRes="$(docker exec autokb-web curl -sS -X POST \
     -H "Authorization: Bearer $AUTOKB_API_KEY" \
     -H "Content-Type: application/json" \
-    --data "{\"name\":\"${formal_name}-Paperless-Source\",\"cron\":\"*/15 * * * * \",\"config\":{\"document_filter\":\"storage_path__id=$paperless_storage_id&owner__id=$paperless_user_id&tags__id__in=$PAPERLESS_KNOWLEDGEBASE_TAG_ID\",\"paperless_url\":\"http://paperless-app:8000\",\"paperless_token\":\"$PAPERLESS_API_TOKEN\",\"docling_url\":\"http://docling-app:5001\",\"docling_api_key\":\"$DOCLING_API_KEY\",\"chunking_enabled\":false,\"processing_mode\":\"Paperless Content\"}}" \
+    --data "{\"name\":\"${formal_name}-Paperless-Source\",\"cron\":\"*/15 * * * * \",\"config\":{\"document_filter\":\"storage_path__id=$paperless_storage_id&owner__id=$paperless_user_id&tags__id__in=$PAPERLESS_KNOWLEDGEBASE_TAG_ID\",\"paperless_url\":\"http://paperless-app:8000\",\"paperless_token\":\"$PAPERLESS_API_TOKEN\",\"docling_url\":\"http://docling-app:5001\",\"docling_api_key\":\"$DOCLING_API_KEY\",\"chunking_enabled\":false,\"processing_mode\":\"Raw PDF\"}}" \
     -w $'\n%{http_code}' \
     "http://autokb-web:80/api/subscriptions/ePaperlessDoclingPlugin")"
   akbCode="${akbRes##*$'\n'}"
@@ -31499,6 +31536,7 @@ function addPrimaryUserTwenty()
   local user_first_name="$4"
   local user_last_name="$5"
   local user_emailpw="$6"
+  local user_nc_app_pw="$7"
   local admin_email="$TWENTY_ADMIN_EMAIL_ADDRESS"
   local admin_password="$TWENTY_ADMIN_PASSWORD"
   local origin="https://$SUB_TWENTY.$HOMESERVER_DOMAIN"
@@ -31529,7 +31567,7 @@ function addPrimaryUserTwenty()
     caldav_host="https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN/remote.php/dav"
     caldav_port="443"
     caldav_user="$user_uid"
-    caldav_pass="$user_password"
+    caldav_pass="$user_nc_app_pw"
     caldav_sec="SSL_TLS"
   fi
   local expires_at
@@ -31807,6 +31845,309 @@ function addPrimaryUserRAGFlow()
     echo "WARN: RAGFlow team not configured; user key created without team access" >&2
   fi
   printf '%s\n' "$newuser_ragflow_api_key"
+}
+
+function addPrimaryUserCalDiy()
+{
+  set +e
+  docker ps | grep -q caldiy-app > /dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    return
+  fi
+  local container username email password admin name timezone default_location default_conferencing_app nextcloud_username nextcloud_app_password nextcloud_url nextcloud_calendar connect_caldav nextcloud_config_error jitsi_url jitsi_path_pattern connect_jitsi talk_host talk_username talk_app_password talk_pattern connect_talk talk_config_error payload js status i
+  username="${1:-}"
+  email="${2:-}"
+  password="${3:-}"
+  name="${4:-}"
+  admin="${5:-false}"
+  nextcloud_username="${6:-}"
+  nextcloud_app_password="${7:-}"
+  nexcloud_host="https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN"
+  nextcloud_url="${nexcloud_host}/remote.php/dav"
+  nextcloud_calendar="Personal"
+  timezone="$TZ"
+  default_location=""
+  default_conferencing_app=""
+  jitsi_url="https://$SUB_JITSI.$HOMESERVER_DOMAIN"
+  jitsi_path_pattern="caldiy-{uuid}"
+  talk_host="${nexcloud_host}"
+  talk_username="$nextcloud_username"
+  talk_app_password="$nextcloud_app_password"
+  talk_pattern="caldiy-{uuid}"
+  if [ -n "$jitsi_url" ]; then
+    while [ "${jitsi_url%/}" != "$jitsi_url" ]; do jitsi_url="${jitsi_url%/}"; done
+    case "$jitsi_url" in
+      http://*|https://*) connect_jitsi=true ;;
+      *) echo "CALDIY_JITSI_URL must start with http:// or https://" >&2; return 2 ;;
+    esac
+  else
+    connect_jitsi=false
+  fi
+  docker ps | grep -q nextcloud-app > /dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    nextcloud_username=""
+    nextcloud_app_password=""
+  fi
+  talk_config_error=""
+  if [ -n "$talk_host" ]; then
+    while [ "${talk_host%/}" != "$talk_host" ]; do talk_host="${talk_host%/}"; done
+    case "$talk_host" in
+      http://*|https://*) ;;
+      *) echo "CALDIY_NEXTCLOUD_TALK_HOST must start with http:// or https://" >&2; return 2 ;;
+    esac
+    if [ -z "$talk_username" ] || [ -z "$talk_app_password" ]; then
+      connect_talk=false
+      talk_config_error="nextcloud talk username and app password must both be provided; skipping nextcloud talk integration"
+      echo "$talk_config_error" >&2
+    else
+      connect_talk=true
+    fi
+  else
+    connect_talk=false
+  fi
+  if [ -z "$username" ] || [ -z "$email" ] || [ -z "$password" ]; then
+    echo "usage: caldiy_provision_user <username> <email> <password> <admin:true|false> [name] [timezone] [nextcloud_username] [nextcloud_app_password] [nextcloud_url] [nextcloud_calendar]" >&2
+    return 2
+  fi
+  admin=$(printf '%s' "$admin" | tr '[:upper:]' '[:lower:]')
+  case "$admin" in
+    true|1|yes|admin) admin=true ;;
+    false|0|no|user) admin=false ;;
+    *) echo "admin must be true or false" >&2; return 2 ;;
+  esac
+  nextcloud_config_error=""
+  if [ -n "$nextcloud_username" ] && [ -n "$nextcloud_app_password" ]; then
+    connect_caldav=true
+  elif [ -n "$nextcloud_username" ] || [ -n "$nextcloud_app_password" ]; then
+    connect_caldav=false
+    nextcloud_config_error="nextcloud username and app password must both be provided; skipping caldav integration"
+    echo "$nextcloud_config_error" >&2
+  else
+    connect_caldav=false
+  fi
+  for i in $(seq 1 60); do
+    status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "caldiy-app" 2>/dev/null || true)
+    if [ "$status" = "healthy" ] || [ "$status" = "running" ]; then break; fi
+    sleep 2
+  done
+  if [ "$status" != "healthy" ] && [ "$status" != "running" ]; then
+    echo "container caldiy-app is not running" >&2
+    return 1
+  fi
+  if [ -z "$timezone" ]; then
+    timezone=$(docker exec "caldiy-app" printenv TZ 2>/dev/null || true)
+  fi
+  timezone="${timezone:-UTC}"
+  payload=$(printf '%s\0' "$username" "$email" "$password" "$admin" "$name" "$timezone" "$default_location" "$default_conferencing_app" "$nextcloud_username" "$nextcloud_app_password" "$nextcloud_url" "$nextcloud_calendar" "$connect_caldav" "$nextcloud_config_error" "$jitsi_url" "$jitsi_path_pattern" "$connect_jitsi" "$talk_host" "$talk_username" "$talk_app_password" "$talk_pattern" "$connect_talk" "$talk_config_error" | base64 | tr -d '\n')
+  read -r -d '' js <<'NODE' || true
+const { prisma } = require("@calcom/prisma");
+const bcrypt = require("bcryptjs");
+const { symmetricEncrypt, symmetricDecrypt } = require("@calcom/lib/crypto");
+const raw = Buffer.from(require("fs").readFileSync(0, "utf8"), "base64").toString("utf8");
+const [inputUsername, inputEmail, inputPassword, inputAdmin, inputName, inputTimeZone, inputLocation, inputDefaultApp, inputNcUsername, inputNcPassword, inputNcUrl, inputNcCalendar, inputNcConnect, inputNcConfigError, inputJitsiUrl, inputJitsiPathPattern, inputJitsiConnect, inputTalkHost, inputTalkUsername, inputTalkPassword, inputTalkPattern, inputTalkConnect, inputTalkConfigError] = raw.split("\0");
+const admin = inputAdmin === "true";
+const email = inputEmail.trim().toLowerCase();
+const slugify = (value) => value.toLowerCase().trim().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^.\p{L}\p{N}\p{Zs}]+/gu, "-").replace(/[\s_#]+/g, "-").replace(/^-+/, "").replace(/\.{2,}/g, ".").replace(/^\.+/, "").replace(/-+/g, "-").replace(/-+$/, "").replace(/\.*$/, "");
+const username = slugify(inputUsername);
+const reserved = new Set(["admin", "api", "apps", "auth", "availability", "bookings", "d", "embed", "enterprise", "event-types", "getting-started", "icons", "login", "logout", "maintenance", "more", "onboarding", "org", "payment", "refer", "reschedule", "settings", "signup", "team", "upgrade", "video"]);
+const timeZone = inputTimeZone || process.env.TZ || "UTC";
+const name = (inputName || "").trim() || username.split(/[-_.]+/).filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+const passwordOk = (value, strict) => value.length >= (strict ? 15 : 7) && /[a-z]/.test(value) && /[A-Z]/.test(value) && /\d/.test(value);
+const fail = (message) => { throw new Error(message); };
+(async () => {
+  try {
+    if (!username || username.includes("+")) fail("invalid username");
+    if (reserved.has(username)) fail("username is reserved");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail("invalid email");
+    if (!passwordOk(inputPassword, admin)) fail(admin ? "admin password must be at least 15 characters and include upper, lower and a digit" : "password must be at least 7 characters and include upper, lower and a digit");
+    try { new Intl.DateTimeFormat("en", { timeZone }); } catch { fail("invalid timezone: " + timeZone); }
+    const jitsiConnect = inputJitsiConnect === "true";
+    let jitsiUrl = (inputJitsiUrl || "").trim().replace(/\/+$/, "");
+    const jitsiPathPattern = (inputJitsiPathPattern || "").trim() || "cal-{uuid}";
+    if (jitsiConnect) {
+      let parsedJitsiUrl;
+      try { parsedJitsiUrl = new URL(jitsiUrl); } catch { fail("invalid jitsi url"); }
+      if (parsedJitsiUrl.protocol !== "https:" && parsedJitsiUrl.protocol !== "http:") fail("jitsi url must be http or https");      if (parsedJitsiUrl.username || parsedJitsiUrl.password) fail("jitsi url must not include credentials");
+      if (parsedJitsiUrl.search || parsedJitsiUrl.hash) fail("jitsi url must not include a query or fragment");
+      jitsiUrl = parsedJitsiUrl.origin + parsedJitsiUrl.pathname.replace(/\/+$/, "");
+    }
+    const talkConnect = inputTalkConnect === "true";
+    let talkError = inputTalkConfigError || null;
+    let talkReady = false;
+    let talkUrl = (inputTalkHost || "").trim().replace(/\/+$/, "");
+    const talkUsername = (inputTalkUsername || "").trim();
+    const talkPassword = inputTalkPassword || "";
+    const talkPattern = (inputTalkPattern || "").trim() || "{uuid}";
+    let talkEncryptedKey = null;
+    let talkCredentialId = null;
+    if (talkConnect) {
+      try {
+        const encryptionKey = process.env.CALENDSO_ENCRYPTION_KEY || "";
+        if (!encryptionKey) throw new Error("CALENDSO_ENCRYPTION_KEY is not set");
+        if (!talkUsername) throw new Error("nextcloud talk username is empty");
+        if (!talkPassword) throw new Error("nextcloud talk app password is empty");
+        let parsedTalkUrl;
+        try { parsedTalkUrl = new URL(talkUrl); } catch { throw new Error("invalid nextcloud talk url"); }
+        if (parsedTalkUrl.protocol !== "https:" && parsedTalkUrl.protocol !== "http:") throw new Error("nextcloud talk url must be http or https");
+        if (parsedTalkUrl.username || parsedTalkUrl.password) throw new Error("nextcloud talk url must not include credentials");
+        if (parsedTalkUrl.search || parsedTalkUrl.hash) throw new Error("nextcloud talk url must not include a query or fragment");
+        talkUrl = parsedTalkUrl.origin + parsedTalkUrl.pathname.replace(/\/+$/, "");
+        const talkApp = await prisma.app.findUnique({ where: { slug: "nextcloudtalk" }, select: { enabled: true } });
+        if (!talkApp) throw new Error("nextcloudtalk app is not seeded");
+        const auth = "Basic " + Buffer.from(`${talkUsername}:${talkPassword}`).toString("base64");
+        const response = await fetch(`${talkUrl}/ocs/v2.php/cloud/user`, { headers: { Accept: "application/json", "OCS-APIRequest": "true", Authorization: auth } });
+        if (!response.ok) throw new Error("nextcloud talk authentication failed (" + response.status + ")");
+        talkEncryptedKey = symmetricEncrypt(JSON.stringify({ authType: "app-password", username: talkUsername, password: talkPassword, host: talkUrl }), encryptionKey);
+        talkReady = true;
+      } catch (error) {
+        talkError = error instanceof Error ? error.message : String(error);
+        console.warn("nextcloud talk integration skipped: " + talkError);
+      }
+    }
+    const hash = await bcrypt.hash(inputPassword, 12);
+    let jitsi = null;
+    let defaultAppSlug = null;
+    const result = await prisma.$transaction(async (tx) => {
+      const byEmail = await tx.user.findUnique({ where: { email } });
+      const byUsername = await tx.user.findFirst({ where: { username, organizationId: null } });
+      if (byEmail && byEmail.organizationId) fail("email belongs to an organization member");
+      if (byEmail && byUsername && byEmail.id !== byUsername.id) fail("email and username belong to different users");
+      if (!byEmail && byUsername && byUsername.email !== email) fail("username already belongs to another email");
+      let user = byEmail || byUsername;
+      if (!user && !admin && (await tx.user.count()) === 0) fail("no admin exists; provision the admin first");
+      const wasAdmin = user?.role === "ADMIN";
+      if (user) {
+        user = await tx.user.update({ where: { id: user.id }, data: { username, email, name, role: admin || wasAdmin ? "ADMIN" : "USER", timeZone, completedOnboarding: true, emailVerified: user.emailVerified || new Date(), identityProvider: "CAL", creationSource: "WEBAPP", locale: user.locale || "en", weekStart: user.weekStart || "Sunday", timeFormat: user.timeFormat || 12 } });      } else {
+        user = await tx.user.create({ data: { username, email, name, role: admin ? "ADMIN" : "USER", timeZone, completedOnboarding: true, emailVerified: new Date(), identityProvider: "CAL", creationSource: "WEBAPP", locale: "en", weekStart: "Sunday", timeFormat: 12 } });
+      }
+      await tx.userPassword.upsert({ where: { userId: user.id }, update: { hash }, create: { userId: user.id, hash } });
+      let schedule = user.defaultScheduleId ? await tx.schedule.findFirst({ where: { id: user.defaultScheduleId, userId: user.id } }) : null;
+      if (!schedule) schedule = await tx.schedule.findFirst({ where: { userId: user.id }, orderBy: { id: "asc" } });
+      if (!schedule) schedule = await tx.schedule.create({ data: { userId: user.id, name: "Working hours", timeZone, availability: { createMany: { data: [{ days: [1, 2, 3, 4, 5], startTime: new Date("1970-01-01T09:00:00.000Z"), endTime: new Date("1970-01-01T17:00:00.000Z") }] } } } });
+      if (!schedule.timeZone) await tx.schedule.update({ where: { id: schedule.id }, data: { timeZone } });
+      if (user.defaultScheduleId !== schedule.id) user = await tx.user.update({ where: { id: user.id }, data: { defaultScheduleId: schedule.id } });
+      if (talkReady) {
+        const talkApp = await tx.app.findUnique({ where: { slug: "nextcloudtalk" }, select: { keys: true } });
+        if (!talkApp) fail("nextcloudtalk app is not seeded");
+        const talkKeys = talkApp.keys && typeof talkApp.keys === "object" && !Array.isArray(talkApp.keys) ? talkApp.keys : {};
+        await tx.app.update({ where: { slug: "nextcloudtalk" }, data: { enabled: true, keys: { ...talkKeys, nextcloudTalkHost: talkUrl, nextcloudTalkPattern: talkPattern } } });
+        const existingTalkCredentials = await tx.credential.findMany({ where: { userId: user.id, type: "nextcloudtalk_video", appId: "nextcloudtalk" }, orderBy: { id: "asc" }, select: { id: true } });
+        if (existingTalkCredentials.length) {
+          talkCredentialId = existingTalkCredentials[0].id;
+          await tx.credential.update({ where: { id: talkCredentialId }, data: { key: talkEncryptedKey, encryptedKey: null, invalid: false, type: "nextcloudtalk_video", appId: "nextcloudtalk" } });
+        } else {
+          const created = await tx.credential.create({ data: { type: "nextcloudtalk_video", key: talkEncryptedKey, encryptedKey: null, userId: user.id, appId: "nextcloudtalk", invalid: false }, select: { id: true } });
+          talkCredentialId = created.id;
+        }
+      }
+      if ((await tx.eventType.count({ where: { userId: user.id } })) === 0) {
+        const locations = inputLocation ? [{ type: inputLocation }] : talkReady && talkCredentialId ? [{ type: "integrations:nextcloudtalk_conferencing", credentialId: talkCredentialId }] : jitsiConnect ? [{ type: "integrations:jitsi" }] : process.env.DAILY_API_KEY ? [{ type: "integrations:daily" }] : [];
+        const defaults = [{ title: "15 min meeting", slug: "15min", length: 15 }, { title: "30 min meeting", slug: "30min", length: 30 }, { title: "Secret meeting", slug: "secret", length: 15, hidden: true }];
+        for (const eventType of defaults) await tx.eventType.create({ data: { ...eventType, userId: user.id, users: { connect: { id: user.id } }, locations } });
+      }
+      const automaticDefaultApp = talkReady && talkCredentialId ? "nextcloudtalk" : jitsiConnect ? "jitsi" : process.env.DAILY_API_KEY ? "daily-video" : null;
+      defaultAppSlug = inputDefaultApp === "nextcloudtalk" && talkReady && talkCredentialId ? "nextcloudtalk" : inputDefaultApp === "jitsi" && jitsiConnect ? "jitsi" : inputDefaultApp === "daily-video" && process.env.DAILY_API_KEY ? "daily-video" : automaticDefaultApp;
+      if (defaultAppSlug) {
+        const metadata = user.metadata && typeof user.metadata === "object" && !Array.isArray(user.metadata) ? user.metadata : {};
+        await tx.user.update({ where: { id: user.id }, data: { metadata: { ...metadata, defaultConferencingApp: { appSlug: defaultAppSlug } } } });
+        if (!inputLocation && defaultAppSlug === "nextcloudtalk" && talkCredentialId) {
+          const talkLocation = { type: "integrations:nextcloudtalk_conferencing", credentialId: talkCredentialId };
+          const eventTypes = await tx.eventType.findMany({ where: { userId: user.id, teamId: null, parentId: null }, select: { id: true, locations: true } });
+          for (const eventType of eventTypes) {
+            const locations = Array.isArray(eventType.locations) ? eventType.locations : [];
+            const hasCalVideoOrDefaultLocation = locations.length === 0 || locations.some((location) => location && typeof location === "object" && (location.type === "integrations:daily" || location.type === "conferencing"));
+            if (!hasCalVideoOrDefaultLocation) continue;
+            const migratedLocations = locations.filter((location) => !(location && typeof location === "object" && (location.type === "integrations:daily" || location.type === "conferencing" || location.type === talkLocation.type)));
+            migratedLocations.unshift(talkLocation);
+            await tx.eventType.update({ where: { id: eventType.id }, data: { locations: migratedLocations } });
+          }
+        }
+      }
+      if (jitsiConnect) {
+        const jitsiApp = await tx.app.findUnique({ where: { slug: "jitsi" }, select: { enabled: true, keys: true } });
+        if (!jitsiApp) fail("jitsi app is not seeded");
+        const jitsiKeys = jitsiApp.keys && typeof jitsiApp.keys === "object" && !Array.isArray(jitsiApp.keys) ? jitsiApp.keys : {};
+        await tx.app.update({ where: { slug: "jitsi" }, data: { enabled: true, keys: { ...jitsiKeys, jitsiHost: jitsiUrl, jitsiPathPattern } } });
+        let jitsiCredential = await tx.credential.findFirst({ where: { userId: user.id, type: "jitsi_video" }, select: { id: true } });
+        if (!jitsiCredential) jitsiCredential = await tx.credential.create({ data: { type: "jitsi_video", appId: "jitsi", key: {}, userId: user.id, invalid: false }, select: { id: true } });
+        jitsi = { credentialId: jitsiCredential.id, host: jitsiUrl, pathPattern: jitsiPathPattern };
+      }
+      return { id: user.id, username: user.username, email: user.email, role: user.role, scheduleId: schedule.id };
+    });
+    let caldav = null;
+    let caldavError = inputNcConfigError || null;
+    if (inputNcConnect === "true") {
+      caldavError = null;
+      try {
+        const encryptionKey = process.env.CALENDSO_ENCRYPTION_KEY || "";
+        if (!encryptionKey) throw new Error("CALENDSO_ENCRYPTION_KEY is not set");
+        const ncUrl = (inputNcUrl || "").trim();
+        let parsedUrl;
+        try { parsedUrl = new URL(ncUrl); } catch { throw new Error("invalid nextcloud url"); }
+        if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") throw new Error("nextcloud url must be http or https");
+        const ncUsername = (inputNcUsername || "").trim();
+        if (!ncUsername) throw new Error("nextcloud username is empty");
+        if (!inputNcPassword) throw new Error("nextcloud app password is empty");
+        const encryptedKey = symmetricEncrypt(JSON.stringify({ username: ncUsername, password: inputNcPassword, url: ncUrl }), encryptionKey);
+        const { BuildCalendarService } = require("@calcom/app-store/caldavcalendar/lib");
+        const service = BuildCalendarService({ id: 0, key: encryptedKey, type: "caldav_calendar", appId: "caldav-calendar", userId: result.id, user: { email } });
+        const calendars = await service.listCalendars();
+        if (!calendars.length) throw new Error("no VEVENT calendars found");
+        const wanted = (inputNcCalendar || "Personal").trim() || "Personal";
+        const byUrl = calendars.find((c) => c.externalId === wanted);
+        const byName = calendars.find((c) => (c.name || "").toLowerCase() === wanted.toLowerCase());
+        const byPersonal = calendars.find((c) => { try { return /\/personal\/?$/i.test(new URL(c.externalId).pathname); } catch { return false; } });
+        const calendar = byUrl || byName || (wanted.toLowerCase() === "personal" ? byPersonal : undefined);
+        if (!calendar) throw new Error('calendar "' + wanted + '" not found; available: ' + calendars.map((c) => c.name || c.externalId).join(", "));
+        const normalizedUrl = ncUrl.replace(/\/+$/, "");
+        caldav = await prisma.$transaction(async (tx) => {
+          const app = await tx.app.findUnique({ where: { slug: "caldav-calendar" }, select: { enabled: true } });
+          if (!app) throw new Error("caldav-calendar app is not seeded");
+          if (!app.enabled) await tx.app.update({ where: { slug: "caldav-calendar" }, data: { enabled: true } });
+          const existingCredentials = await tx.credential.findMany({ where: { userId: result.id, type: "caldav_calendar" }, select: { id: true, key: true } });
+          let credentialId = null;
+          for (const credential of existingCredentials) {
+            if (typeof credential.key !== "string") continue;
+            try {
+              const data = JSON.parse(symmetricDecrypt(credential.key, encryptionKey));
+              if (typeof data?.url === "string" && data.url.replace(/\/+$/, "") === normalizedUrl) { credentialId = credential.id; break; }
+            } catch {}
+          }
+          if (credentialId) {
+            await tx.credential.update({ where: { id: credentialId }, data: { key: encryptedKey, encryptedKey: null, appId: "caldav-calendar", type: "caldav_calendar", invalid: false } });
+          } else {
+            const created = await tx.credential.create({ data: { type: "caldav_calendar", key: encryptedKey, encryptedKey: null, userId: result.id, appId: "caldav-calendar", invalid: false } });
+            credentialId = created.id;
+          }
+          const existingSelection = await tx.selectedCalendar.findFirst({ where: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, eventTypeId: null }, select: { id: true } });
+          if (existingSelection) {
+            await tx.selectedCalendar.update({ where: { id: existingSelection.id }, data: { credentialId } });
+          } else {
+            await tx.selectedCalendar.create({ data: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, credentialId } });
+          }
+          await tx.destinationCalendar.upsert({
+            where: { userId: result.id },
+            update: { integration: "caldav_calendar", externalId: calendar.externalId, primaryEmail: null, credentialId, delegationCredentialId: null },
+            create: { userId: result.id, integration: "caldav_calendar", externalId: calendar.externalId, primaryEmail: null, credentialId },
+          });
+          return { credentialId, calendar: calendar.name || calendar.externalId, externalId: calendar.externalId, selected: true, destination: true };
+        });
+      } catch (error) {
+        caldavError = error instanceof Error ? error.message : String(error);
+        console.warn("caldav integration skipped: " + caldavError);
+      }
+    }
+    const nextcloudTalk = talkCredentialId ? { credentialId: talkCredentialId, host: talkUrl, pattern: talkPattern } : null;
+    console.log(JSON.stringify({ ...result, defaultConferencingApp: defaultAppSlug, jitsi, nextcloudTalk, nextcloudTalkError: talkError, caldav, caldavError }));
+  } catch (error) {
+    console.error("provision failed: " + (error instanceof Error ? error.message : String(error)));
+    process.exitCode = 1;
+  } finally {
+    await prisma.$disconnect();
+  }
+})();
+NODE
+  printf '%s' "$payload" | docker exec -i "caldiy-app" npx ts-node --transpile-only -e "$js"
 }
 
 function addPrimaryGroupMCPServerOpenWebUI()
@@ -32425,6 +32766,9 @@ function loadPinnedDockerImages()
   IMG_MDCOLLAB_FRONTEND=ghcr.io/homeserverhq/mdcollab-frontend:v2.1
   IMG_MDCOLLAB_MCP=ghcr.io/homeserverhq/mdcollab-mcp:v3.0
   IMG_HALOSPEAK_APP=hshq/halospeak:v3.0
+  IMG_SECRETSANTA_APP=hshq/secretsanta:v1
+  IMG_CALDIY_APP=ghcr.io/homeserverhq/cal.diy-app:v6.2.0.1
+  IMG_CALDIY_API=ghcr.io/homeserverhq/cal.diy-api:v6.2.0.1
 #ADD_NEW_IMAGES_HERE
 }
 
@@ -32800,6 +33144,10 @@ function getScriptStackVersion()
       echo "v1" ;;
     halospeak)
       echo "v1" ;;
+    secretsanta)
+      echo "v1" ;;
+    caldiy)
+      echo "v1" ;;
 #ADD_NEW_SCRIPT_STACK_VERSION_HERE
   esac
 }
@@ -33150,6 +33498,9 @@ function pullDockerImages()
   buildOrPullImage $IMG_MDCOLLAB_FRONTEND
   buildOrPullImage $IMG_MDCOLLAB_MCP
   buildOrPullImage $IMG_HALOSPEAK_APP
+  buildOrPullImage $IMG_SECRETSANTA_APP
+  buildOrPullImage $IMG_CALDIY_APP
+  buildOrPullImage $IMG_CALDIY_API
 #ADD_NEW_PULL_DOCKER_IMAGES_HERE
 }
 
@@ -33506,6 +33857,7 @@ NEXTCLOUD_HARP_SHARED_KEY=
 NEXTCLOUD_DATABASE_READONLYUSER=
 NEXTCLOUD_DATABASE_READONLYUSER_PASSWORD=
 NEXTCLOUD_TOKEN_ENCRYPTION_KEY=
+NEXTCLOUD_ADMIN_APP_PASSWORD=
 # Nextcloud (Service Details) END
 
 # Matrix (Service Details) BEGIN
@@ -35393,6 +35745,47 @@ MDCOLLAB_ADMIN_API_KEY=
 HALOSPEAK_INIT_ENV=true
 HALOSPEAK_API_KEY=
 # HaloSpeak (Service Details) END
+
+# SecretSanta (Service Details) BEGIN
+SECRETSANTA_INIT_ENV=true
+SECRETSANTA_ADMIN_USERNAME=
+SECRETSANTA_ADMIN_EMAIL_ADDRESS=
+SECRETSANTA_ADMIN_PASSWORD=
+SECRETSANTA_DATABASE_NAME=
+SECRETSANTA_DATABASE_USER=
+SECRETSANTA_DATABASE_USER_PASSWORD=
+SECRETSANTA_DATABASE_READONLYUSER=
+SECRETSANTA_DATABASE_READONLYUSER_PASSWORD=
+SECRETSANTA_MAGIC_LINK_SECRET=
+SECRETSANTA_SESSION_SECRET=
+# SecretSanta (Service Details) END
+
+# CalDiy (Service Details) BEGIN
+CALDIY_INIT_ENV=true
+CALDIY_ADMIN_USERNAME=
+CALDIY_ADMIN_EMAIL_ADDRESS=
+CALDIY_ADMIN_PASSWORD=
+CALDIY_DATABASE_NAME=
+CALDIY_DATABASE_USER=
+CALDIY_DATABASE_USER_PASSWORD=
+CALDIY_DATABASE_READONLYUSER=
+CALDIY_DATABASE_READONLYUSER_PASSWORD=
+CALDIY_REDIS_PASSWORD=
+CALDIY_NEXTAUTH_SECRET=
+CALDIY_CALENDSO_ENCRYPTION_KEY=
+CALDIY_JWT_SECRET=
+CALDIY_CRON_API_KEY=
+CALDIY_CRON_SECRET=
+CALDIY_CALCOM_CREDENTIAL_SYNC_SECRET=
+CALDIY_CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY=
+CALDIY_CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY=
+CALDIY_CAL_VIDEO_RECORDING_TOKEN_SECRET=
+CALDIY_GOOGLE_WEBHOOK_TOKEN=
+CALDIY_MICROSOFT_WEBHOOK_TOKEN=
+CALDIY_VAPID_KEYS=
+CALDIY_NEXT_PUBLIC_VAPID_PUBLIC_KEY=
+CALDIY_VAPID_PRIVATE_KEY=
+# CalDiy (Service Details) END
 
 # Service Details END
 EOFCF
@@ -40549,6 +40942,126 @@ function initServicesCredentials()
     HALOSPEAK_API_KEY=$(pwgen -c -n 32 1)
     updateConfigVar HALOSPEAK_API_KEY $HALOSPEAK_API_KEY
   fi
+  if [ -z "$SECRETSANTA_ADMIN_USERNAME" ]; then
+    SECRETSANTA_ADMIN_USERNAME=$ADMIN_USERNAME_BASE"_secretsanta"
+    updateConfigVar SECRETSANTA_ADMIN_USERNAME $SECRETSANTA_ADMIN_USERNAME
+  fi
+  if [ -z "$SECRETSANTA_ADMIN_EMAIL_ADDRESS" ]; then
+    SECRETSANTA_ADMIN_EMAIL_ADDRESS=$SECRETSANTA_ADMIN_USERNAME@$HOMESERVER_DOMAIN
+    updateConfigVar SECRETSANTA_ADMIN_EMAIL_ADDRESS $SECRETSANTA_ADMIN_EMAIL_ADDRESS
+  fi
+  if [ -z "$SECRETSANTA_ADMIN_PASSWORD" ]; then
+    SECRETSANTA_ADMIN_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar SECRETSANTA_ADMIN_PASSWORD $SECRETSANTA_ADMIN_PASSWORD
+  fi
+  if [ -z "$SECRETSANTA_DATABASE_NAME" ]; then
+    SECRETSANTA_DATABASE_NAME=secretsantadb
+    updateConfigVar SECRETSANTA_DATABASE_NAME $SECRETSANTA_DATABASE_NAME
+  fi
+  if [ -z "$SECRETSANTA_DATABASE_USER" ]; then
+    SECRETSANTA_DATABASE_USER=secretsanta-user
+    updateConfigVar SECRETSANTA_DATABASE_USER $SECRETSANTA_DATABASE_USER
+  fi
+  if [ -z "$SECRETSANTA_DATABASE_USER_PASSWORD" ]; then
+    SECRETSANTA_DATABASE_USER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar SECRETSANTA_DATABASE_USER_PASSWORD $SECRETSANTA_DATABASE_USER_PASSWORD
+  fi
+  if [ -z "$SECRETSANTA_DATABASE_READONLYUSER" ]; then
+    SECRETSANTA_DATABASE_READONLYUSER=secretsanta-readonly
+    updateConfigVar SECRETSANTA_DATABASE_READONLYUSER $SECRETSANTA_DATABASE_READONLYUSER
+  fi
+  if [ -z "$SECRETSANTA_DATABASE_READONLYUSER_PASSWORD" ]; then
+    SECRETSANTA_DATABASE_READONLYUSER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar SECRETSANTA_DATABASE_READONLYUSER_PASSWORD $SECRETSANTA_DATABASE_READONLYUSER_PASSWORD
+  fi
+  if [ -z "$SECRETSANTA_MAGIC_LINK_SECRET" ]; then
+    SECRETSANTA_MAGIC_LINK_SECRET=$(pwgen -c -n 32 1)
+    updateConfigVar SECRETSANTA_MAGIC_LINK_SECRET $SECRETSANTA_MAGIC_LINK_SECRET
+  fi
+  if [ -z "$SECRETSANTA_SESSION_SECRET" ]; then
+    SECRETSANTA_SESSION_SECRET=$(pwgen -c -n 32 1)
+    updateConfigVar SECRETSANTA_SESSION_SECRET $SECRETSANTA_SESSION_SECRET
+  fi
+  if [ -z "$CALDIY_ADMIN_USERNAME" ]; then
+    CALDIY_ADMIN_USERNAME=$ADMIN_USERNAME_BASE"_caldiy"
+    updateConfigVar CALDIY_ADMIN_USERNAME $CALDIY_ADMIN_USERNAME
+  fi
+  if [ -z "$CALDIY_ADMIN_EMAIL_ADDRESS" ]; then
+    CALDIY_ADMIN_EMAIL_ADDRESS=$CALDIY_ADMIN_USERNAME@$HOMESERVER_DOMAIN
+    updateConfigVar CALDIY_ADMIN_EMAIL_ADDRESS $CALDIY_ADMIN_EMAIL_ADDRESS
+  fi
+  if [ -z "$CALDIY_ADMIN_PASSWORD" ]; then
+    CALDIY_ADMIN_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar CALDIY_ADMIN_PASSWORD $CALDIY_ADMIN_PASSWORD
+  fi
+  if [ -z "$CALDIY_DATABASE_NAME" ]; then
+    CALDIY_DATABASE_NAME=caldiydb
+    updateConfigVar CALDIY_DATABASE_NAME $CALDIY_DATABASE_NAME
+  fi
+  if [ -z "$CALDIY_DATABASE_USER" ]; then
+    CALDIY_DATABASE_USER=caldiy-user
+    updateConfigVar CALDIY_DATABASE_USER $CALDIY_DATABASE_USER
+  fi
+  if [ -z "$CALDIY_DATABASE_USER_PASSWORD" ]; then
+    CALDIY_DATABASE_USER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar CALDIY_DATABASE_USER_PASSWORD $CALDIY_DATABASE_USER_PASSWORD
+  fi
+  if [ -z "$CALDIY_DATABASE_READONLYUSER" ]; then
+    CALDIY_DATABASE_READONLYUSER=caldiy-readonly
+    updateConfigVar CALDIY_DATABASE_READONLYUSER $CALDIY_DATABASE_READONLYUSER
+  fi
+  if [ -z "$CALDIY_DATABASE_READONLYUSER_PASSWORD" ]; then
+    CALDIY_DATABASE_READONLYUSER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar CALDIY_DATABASE_READONLYUSER_PASSWORD $CALDIY_DATABASE_READONLYUSER_PASSWORD
+  fi
+  if [ -z "$CALDIY_REDIS_PASSWORD" ]; then
+    CALDIY_REDIS_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar CALDIY_REDIS_PASSWORD $CALDIY_REDIS_PASSWORD
+  fi
+  if [ -z "$CALDIY_NEXTAUTH_SECRET" ]; then
+    CALDIY_NEXTAUTH_SECRET=$(openssl rand -base64 32)
+    updateConfigVar CALDIY_NEXTAUTH_SECRET $CALDIY_NEXTAUTH_SECRET
+  fi
+  if [ -z "$CALDIY_CALENDSO_ENCRYPTION_KEY" ]; then
+    CALDIY_CALENDSO_ENCRYPTION_KEY=$(openssl rand -base64 24)
+    updateConfigVar CALDIY_CALENDSO_ENCRYPTION_KEY $CALDIY_CALENDSO_ENCRYPTION_KEY
+  fi
+  if [ -z "$CALDIY_JWT_SECRET" ]; then
+    CALDIY_JWT_SECRET=$(openssl rand -base64 32)
+    updateConfigVar CALDIY_JWT_SECRET $CALDIY_JWT_SECRET
+  fi
+  if [ -z "$CALDIY_CRON_API_KEY" ]; then
+    CALDIY_CRON_API_KEY=$((uuidgen 2>/dev/null || openssl rand -hex 16) | tr -d '\n-' | tr 'A-F' 'a-f')
+    updateConfigVar CALDIY_CRON_API_KEY $CALDIY_CRON_API_KEY
+  fi
+  if [ -z "$CALDIY_CRON_SECRET" ]; then
+    CALDIY_CRON_SECRET=$(openssl rand -base64 32)
+    updateConfigVar CALDIY_CRON_SECRET $CALDIY_CRON_SECRET
+  fi
+  if [ -z "$CALDIY_CALCOM_CREDENTIAL_SYNC_SECRET" ]; then
+    CALDIY_CALCOM_CREDENTIAL_SYNC_SECRET=$(openssl rand -base64 32)
+    updateConfigVar CALDIY_CALCOM_CREDENTIAL_SYNC_SECRET $CALDIY_CALCOM_CREDENTIAL_SYNC_SECRET
+  fi
+  if [ -z "$CALDIY_CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY" ]; then
+    CALDIY_CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY=$(openssl rand -base64 24)
+    updateConfigVar CALDIY_CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY $CALDIY_CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY
+  fi
+  if [ -z "$CALDIY_CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY" ]; then
+    CALDIY_CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY=$(openssl rand -base64 24)
+    updateConfigVar CALDIY_CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY $CALDIY_CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY
+  fi
+  if [ -z "$CALDIY_CAL_VIDEO_RECORDING_TOKEN_SECRET" ]; then
+    CALDIY_CAL_VIDEO_RECORDING_TOKEN_SECRET=$(openssl rand -base64 32)
+    updateConfigVar CALDIY_CAL_VIDEO_RECORDING_TOKEN_SECRET $CALDIY_CAL_VIDEO_RECORDING_TOKEN_SECRET
+  fi
+  if [ -z "$CALDIY_GOOGLE_WEBHOOK_TOKEN" ]; then
+    CALDIY_GOOGLE_WEBHOOK_TOKEN=$(openssl rand -hex 32)
+    updateConfigVar CALDIY_GOOGLE_WEBHOOK_TOKEN $CALDIY_GOOGLE_WEBHOOK_TOKEN
+  fi
+  if [ -z "$CALDIY_MICROSOFT_WEBHOOK_TOKEN" ]; then
+    CALDIY_MICROSOFT_WEBHOOK_TOKEN=$(openssl rand -hex 32)
+    updateConfigVar CALDIY_MICROSOFT_WEBHOOK_TOKEN $CALDIY_MICROSOFT_WEBHOOK_TOKEN
+  fi
 #ADD_NEW_SVC_CREDENTIALS_HERE
   # RelayServer credentials
   if [ -z "$CLIENTDNS_USER1_ADMIN_USERNAME" ]; then
@@ -40702,6 +41215,9 @@ function checkCreateNonbackupDirByStack()
       ;;
     "ragflow")
       mkdir -p $HSHQ_NONBACKUP_DIR/ragflow/kvrocks
+      ;;
+    "caldiy")
+      mkdir -p $HSHQ_NONBACKUP_DIR/caldiy/redis
       ;;
 #ADD_NEW_NONBACKUP_DIRS_HERE
     *)
@@ -41009,6 +41525,8 @@ function initServiceVars()
   checkAddSvc "SVCD_MDCOLLAB_APP=mdcollab,mdcollab,primary,user,mdCollab,mdcollab,hshq"
   checkAddSvc "SVCD_HALOSPEAK_APP=halospeak,halospeak,primary,user,HaloSpeak,halospeak,hshq"
   checkAddSvc "SVCD_HALOSPEAK_API=halospeak,halospeak-api,primary,user,HaloSpeak API,halospeak-api,hshq"
+  checkAddSvc "SVCD_SECRETSANTA_APP=secretsanta,secretsanta,other,user,SecretSanta,secretsanta,hshq"
+  checkAddSvc "SVCD_CALDIY_APP=caldiy,caldiy,other,user,CalDiy,caldiy,hshq"
 #ADD_NEW_SVC_VARS_HERE
   set -e
 }
@@ -41383,6 +41901,10 @@ function installStackByName()
       installmdCollab $is_integrate ;;
     halospeak)
       installHaloSpeak $is_integrate ;;
+    secretsanta)
+      installSecretSanta $is_integrate ;;
+    caldiy)
+      installCalDiy $is_integrate ;;
 #ADD_NEW_INSTALL_STACK_HERE
   esac
   stack_install_retval=$?
@@ -41771,6 +42293,10 @@ function performUpdateStackByName()
       performUpdatemdCollab ;;
     halospeak)
       performUpdateHaloSpeak ;;
+    secretsanta)
+      performUpdateSecretSanta ;;
+    caldiy)
+      performUpdateCalDiy ;;
 #ADD_NEW_PERFORM_UPDATE_STACK_HERE
   esac
 }
@@ -41787,6 +42313,7 @@ function getAutheliaBlock()
   retval="${retval}        - $SUB_AUTHELIA.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_AUTOMATISCH_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_AUDIOBOOKSHELF.$HOMESERVER_DOMAIN\n"
+  retval="${retval}        - $SUB_BESZEL_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_BUDIBASE.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_CALCOM_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_CALIBRE_WEB.$HOMESERVER_DOMAIN\n"
@@ -41884,6 +42411,8 @@ function getAutheliaBlock()
   retval="${retval}        - $SUB_HERMES_AGENT_API.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_BASICMEMORY_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_COGNEE_APP.$HOMESERVER_DOMAIN\n"
+  retval="${retval}        - $SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN\n"
+  retval="${retval}        - $SUB_CALDIY_APP.$HOMESERVER_DOMAIN\n"
 #ADD_NEW_AUTHELIA_BYPASS_HERE
   retval="${retval}# Authelia bypass END\n"
   retval="${retval}      policy: bypass\n"
@@ -41987,7 +42516,6 @@ function getAutheliaBlock()
   retval="${retval}# Authelia ${LDAP_ADMIN_USER_GROUP_NAME} BEGIN\n"
   retval="${retval}        - $SUB_ADGUARD.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_ADMINER.$HOMESERVER_DOMAIN\n"
-  retval="${retval}        - $SUB_BESZEL_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_SCRIPTSERVER.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_CALCOM_STUDIO.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_CALIBRE_SERVER.$HOMESERVER_DOMAIN\n"
@@ -42238,6 +42766,8 @@ function emailVaultwardenCredentials()
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_SURICATA_APP}-Admin" https://$SUB_SURICATA_APP.$HOMESERVER_DOMAIN/#/login $HOMESERVER_ABBREV $SURICATA_ADMIN_USERNAME $SURICATA_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_CROWDSEC_WEB}-Admin" https://$SUB_CROWDSEC_WEB.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $CROWDSEC_ADMIN_USERNAME $CROWDSEC_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_MDCOLLAB_APP}-Admin" https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $MDCOLLAB_ADMIN_USERNAME $MDCOLLAB_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_SECRETSANTA_APP}-Admin" https://$SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $SECRETSANTA_ADMIN_USERNAME $SECRETSANTA_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_CALDIY_APP}-Admin" https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/auth/login $HOMESERVER_ABBREV $CALDIY_ADMIN_EMAIL_ADDRESS $CALDIY_ADMIN_PASSWORD)"\n"
 #ADD_NEW_VW_CREDS_HERE
 
   # RelayServer
@@ -42258,16 +42788,26 @@ function emailVaultwardenCredentials()
 
 function emailUserVaultwardenCredentials()
 {
-  vw_username=$1
-  vw_email=$2
+  vw_username="$1"
+  vw_email="$2"
+  vw_password="$3"
   strOutput="________________________________________________________________________\n\n"
   strOutput=$strOutput"folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n"
-  strOutput=${strOutput}$(getSvcCredentialsVW "LDAP Services - Username" "\"https://$SUB_AUTHELIA.$HOMESERVER_DOMAIN/,https://$SUB_CALIBRE_WEB.$HOMESERVER_DOMAIN/login,https://$SUB_GITEA.$HOMESERVER_DOMAIN/user/login,https://$SUB_JELLYFIN.$HOMESERVER_DOMAIN/web/#/login,https://$SUB_MASTODON.$HOMESERVER_DOMAIN/auth/sign_in,https://$SUB_MATRIX_ELEMENT_PUBLIC.$HOMESERVER_DOMAIN/#/login,https://$SUB_MATRIX_ELEMENT_PRIVATE.$HOMESERVER_DOMAIN/#/login,https://$SUB_MEALIE.$HOMESERVER_DOMAIN/login,https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN/login,https://$SUB_OPENLDAP_MANAGER.$HOMESERVER_DOMAIN/log_in/,https://$SUB_PEERTUBE.$HOMESERVER_DOMAIN/login,https://$SUB_ESPOCRM.$HOMESERVER_DOMAIN/,https://$SUB_PIXELFED.$HOMESERVER_DOMAIN/login,https://$SUB_MESHCENTRAL.$HOMESERVER_DOMAIN/,https://$SUB_KANBOARD.$HOMESERVER_DOMAIN/,https://$SUB_EASYAPPOINTMENTS.$HOMESERVER_DOMAIN/index.php/login,https://$SUB_OPENPROJECT_APP.$HOMESERVER_DOMAIN/login,https://$SUB_ZAMMAD_APP.$HOMESERVER_DOMAIN/#login,https://$SUB_ZULIP_APP.$HOMESERVER_DOMAIN/login/,https://$SUB_ZULIP_APP.$HOMESERVER_DOMAIN/accounts/login/,https://$SUB_DOLIBARR_APP.$HOMESERVER_DOMAIN/,https://$SUB_METABASE.$HOMESERVER_DOMAIN/auth/login,https://$SUB_HEDGEDOC_APP.$HOMESERVER_DOMAIN/login\"" $HOMESERVER_ABBREV $vw_username abcdefg)"\n"
-  strOutput=${strOutput}$(getSvcCredentialsVW "LDAP Services - Email" "\"https://$SUB_PENPOT.$HOMESERVER_DOMAIN/#/auth/login,https://$SUB_PIXELFED.$HOMESERVER_DOMAIN/login,https://$SUB_JOPLIN_APP.$HOMESERVER_DOMAIN/login\"" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN abcdefg)"\n"
-  strOutput=${strOutput}$(getSvcCredentialsVW "Mailu-User" "https://$SUB_MAILU.$HOMESERVER_DOMAIN/sso/login" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN abcdefg)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "LDAP Services - Username" "\"https://$SUB_AUTHELIA.$HOMESERVER_DOMAIN/,https://$SUB_CALIBRE_WEB.$HOMESERVER_DOMAIN/login,https://$SUB_GITEA.$HOMESERVER_DOMAIN/user/login,https://$SUB_JELLYFIN.$HOMESERVER_DOMAIN/web/#/login,https://$SUB_MASTODON.$HOMESERVER_DOMAIN/auth/sign_in,https://$SUB_MATRIX_ELEMENT_PUBLIC.$HOMESERVER_DOMAIN/#/login,https://$SUB_MATRIX_ELEMENT_PRIVATE.$HOMESERVER_DOMAIN/#/login,https://$SUB_MEALIE.$HOMESERVER_DOMAIN/login,https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN/login,https://$SUB_OPENLDAP_MANAGER.$HOMESERVER_DOMAIN/log_in/,https://$SUB_PEERTUBE.$HOMESERVER_DOMAIN/login,https://$SUB_ESPOCRM.$HOMESERVER_DOMAIN/,https://$SUB_PIXELFED.$HOMESERVER_DOMAIN/login,https://$SUB_MESHCENTRAL.$HOMESERVER_DOMAIN/,https://$SUB_KANBOARD.$HOMESERVER_DOMAIN/,https://$SUB_EASYAPPOINTMENTS.$HOMESERVER_DOMAIN/index.php/login,https://$SUB_OPENPROJECT_APP.$HOMESERVER_DOMAIN/login,https://$SUB_ZAMMAD_APP.$HOMESERVER_DOMAIN/#login,https://$SUB_ZULIP_APP.$HOMESERVER_DOMAIN/login/,https://$SUB_ZULIP_APP.$HOMESERVER_DOMAIN/accounts/login/,https://$SUB_DOLIBARR_APP.$HOMESERVER_DOMAIN/,https://$SUB_METABASE.$HOMESERVER_DOMAIN/auth/login,https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login\"" $HOMESERVER_ABBREV $vw_username $vw_password)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "LDAP Services - Email" "\"https://$SUB_PENPOT.$HOMESERVER_DOMAIN/#/auth/login,https://$SUB_PIXELFED.$HOMESERVER_DOMAIN/login,https://$SUB_JOPLIN_APP.$HOMESERVER_DOMAIN/login\"" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN $vw_password)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "Mailu" "https://$SUB_MAILU.$HOMESERVER_DOMAIN/sso/login" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN $vw_password)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "Twenty" "https://$SUB_TWENTY.$HOMESERVER_DOMAIN/" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN $vw_password)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "Presenton" "https://$SUB_PRESENTON_APP.$HOMESERVER_DOMAIN/" $HOMESERVER_ABBREV ${vw_username} $vw_password)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "Cal.diy" "https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/auth/login" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN $vw_password)"\n"
   strOutput=${strOutput}"\n\n"
   strInstructions="Vaultwarden User Import Instructions:\n\n"
-  strInstructions=$strInstructions"For convenience, import the text BELOW the following solid line into Vaultwarden. Then simply change the password (abcdefg) to your correct password. It will be reflected for all LDAP-based services. If you change your password in the future, then you only need to update this one entry within the Vaultwarden password manager. There is a separate entry for Penpot, since it requires the email address to be entered rather than the ldap username. There is also an entry for the email(Mailu) login as well."
+  strInstructions=$strInstructions"For convenience, import the text BELOW the following solid line into Vaultwarden."
+  if [ "$vw_password" = "abcdefg" ]; then
+    strInstructions=$strInstructions"Then simply change the password (abcdefg) to your correct password."
+  else
+    strInstructions=$strInstructions"Your initial password has already been inserted."
+  fi
+  strInstructions=$strInstructions"It will be reflected for all LDAP-based services. If you change your LDAP password in the future, then you only need to update the two LDAP Services items within the Vaultwarden password manager. There are also additional entries for Mailu, Twenty, Presenton, and Cal.diy, which are not tied to the LDAP system, but have been provisioned with the same initial password."
   sendEmail -s "Vaultwarden User Login Import" -b "$strInstructions\n\n$strOutput" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>" -t $vw_email
 }
 
@@ -42454,6 +42994,8 @@ function emailFormattedCredentials()
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_SURICATA_APP}-Admin" https://$SUB_SURICATA_APP.$HOMESERVER_DOMAIN/#/login $HOMESERVER_ABBREV $SURICATA_ADMIN_USERNAME $SURICATA_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_CROWDSEC_WEB}-Admin" https://$SUB_CROWDSEC_WEB.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $CROWDSEC_ADMIN_USERNAME $CROWDSEC_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_MDCOLLAB_APP}-Admin" https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $MDCOLLAB_ADMIN_USERNAME $MDCOLLAB_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_SECRETSANTA_APP}-Admin" https://$SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $SECRETSANTA_ADMIN_USERNAME $SECRETSANTA_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_CALDIY_APP}-Admin" https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/auth/login $HOMESERVER_ABBREV $CALDIY_ADMIN_EMAIL_ADDRESS $CALDIY_ADMIN_PASSWORD)"\n"
 #ADD_NEW_FMT_CREDS_HERE
 
   # RelayServer
@@ -43203,6 +43745,12 @@ function getHeimdallOrderFromSub()
     "$SUB_HALOSPEAK_APP")
       order_num=211
       ;;
+    "$SUB_SECRETSANTA_APP")
+      order_num=212
+      ;;
+    "$SUB_CALDIY_APP")
+      order_num=213
+      ;;
 #ADD_NEW_HEIMDALL_ORDER_HERE
     "$SUB_ADGUARD.$INT_DOMAIN_PREFIX")
       order_num=900
@@ -43253,21 +43801,21 @@ function initServiceDefaults()
 {
 #INIT_SERVICE_DEFAULTS_BEGIN
   HSHQ_REQUIRED_STACKS=adguard,authelia,duplicati,heimdall,mailu,openldap,portainer,syncthing,ofelia,uptimekuma
-  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak
+  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,caldiy
   DS_MEM_LOW=minimal
-  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak
-  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak
-  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak
-  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak
-  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak
-  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak
-  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak
-  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak
-  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak
-  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak
+  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
 #INIT_SERVICE_DEFAULTS_END
   if [ "$IS_HSHQ_DEV_TEST" = "true" ]; then
-    HSHQ_OPTIONAL_STACKS=${HSHQ_OPTIONAL_STACKS},surfsense,ente,comfyui,perplexica,morphic,skyvern,openrag,openskills,sillytavern,suitecrm
+    HSHQ_OPTIONAL_STACKS=${HSHQ_OPTIONAL_STACKS},surfsense,ente,comfyui,perplexica,morphic,skyvern,openrag,openskills,sillytavern,suitecrm,secretsanta
   fi
 }
 
@@ -45109,6 +45657,24 @@ function getScriptImageByContainerName()
     "halospeak-api")
       container_image=$IMG_HALOSPEAK_APP
       ;;
+    "secretsanta-db")
+      container_image=postgres:15.0-bullseye
+      ;;
+    "secretsanta-app")
+      container_image=$IMG_SECRETSANTA_APP
+      ;;
+    "caldiy-db")
+      container_image=mirror.gcr.io/postgres:17.6
+      ;;
+    "caldiy-app")
+      container_image=$IMG_CALDIY_APP
+      ;;
+    "caldiy-api")
+      container_image=$IMG_CALDIY_API
+      ;;
+    "caldiy-redis")
+      container_image=mirror.gcr.io/valkey/valkey:alpine3.23
+      ;;
 #ADD_NEW_SCRIPT_IMG_BY_NAME_HERE
     *)
       ;;
@@ -45271,6 +45837,8 @@ function checkAddAllNewSvcs()
   checkAddServiceToConfig "WhiteboardRT" "WHITEBOARDRT_INIT_ENV=false,WHITEBOARDRT_REDIS_PASSWORD=" $CONFIG_FILE false
   checkAddServiceToConfig "mdCollab" "MDCOLLAB_INIT_ENV=false,MDCOLLAB_ADMIN_USERNAME=,MDCOLLAB_ADMIN_EMAIL_ADDRESS=,MDCOLLAB_ADMIN_PASSWORD=,MDCOLLAB_DATABASE_NAME=,MDCOLLAB_DATABASE_USER=,MDCOLLAB_DATABASE_USER_PASSWORD=,MDCOLLAB_DATABASE_READONLYUSER=,MDCOLLAB_DATABASE_READONLYUSER_PASSWORD=,MDCOLLAB_SESSION_SECRET=,MDCOLLAB_ADMIN_API_KEY=" $CONFIG_FILE false
   checkAddServiceToConfig "HaloSpeak" "HALOSPEAK_INIT_ENV=false,HALOSPEAK_API_KEY=" $CONFIG_FILE false
+  checkAddServiceToConfig "SecretSanta" "SECRETSANTA_INIT_ENV=false,SECRETSANTA_ADMIN_USERNAME=,SECRETSANTA_ADMIN_EMAIL_ADDRESS=,SECRETSANTA_ADMIN_PASSWORD=,SECRETSANTA_DATABASE_NAME=,SECRETSANTA_DATABASE_USER=,SECRETSANTA_DATABASE_USER_PASSWORD=,SECRETSANTA_DATABASE_READONLYUSER=,SECRETSANTA_DATABASE_READONLYUSER_PASSWORD=,SECRETSANTA_MAGIC_LINK_SECRET=,SECRETSANTA_SESSION_SECRET=" $CONFIG_FILE false
+  checkAddServiceToConfig "CalDiy" "CALDIY_INIT_ENV=false,CALDIY_ADMIN_USERNAME=,CALDIY_ADMIN_EMAIL_ADDRESS=,CALDIY_ADMIN_PASSWORD=,CALDIY_DATABASE_NAME=,CALDIY_DATABASE_USER=,CALDIY_DATABASE_USER_PASSWORD=,CALDIY_DATABASE_READONLYUSER=,CALDIY_DATABASE_READONLYUSER_PASSWORD=,CALDIY_REDIS_PASSWORD=,CALDIY_NEXTAUTH_SECRET=,CALDIY_CALENDSO_ENCRYPTION_KEY=,CALDIY_JWT_SECRET=,CALDIY_CRON_API_KEY=,CALDIY_CRON_SECRET=,CALDIY_CALCOM_CREDENTIAL_SYNC_SECRET=,CALDIY_CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY=,CALDIY_CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY=,CALDIY_CAL_VIDEO_RECORDING_TOKEN_SECRET=,CALDIY_GOOGLE_WEBHOOK_TOKEN=,CALDIY_MICROSOFT_WEBHOOK_TOKEN=,CALDIY_VAPID_KEYS=,CALDIY_NEXT_PUBLIC_VAPID_PUBLIC_KEY=,CALDIY_VAPID_PRIVATE_KEY=" $CONFIG_FILE false
 #ADD_NEW_ADD_SVC_CONFIG_HERE
   checkAddVarsToServiceConfig "Mailu" "MAILU_API_TOKEN=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "PhotoPrism" "PHOTOPRISM_INIT_ENV=false" $CONFIG_FILE false
@@ -45308,7 +45876,7 @@ function checkAddAllNewSvcs()
   checkAddVarsToServiceConfig "Bar Assistant" "BARASSISTANT_API_KEY=,BARASSISTANT_MCP_API_KEY=" $CONFIG_FILE true
   checkAddVarsToServiceConfig "Dolibarr" "DOLIBARR_INSTANCE_UNIQUE_ID=,DOLIBARR_API_KEY=,DOLIBARR_MCP_API_KEY=,DOLIBARR_MCP_REDIS_PASSWORD=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "Dolibarr" "DOLIBARR_INSTANCE_UNIQUE_ID=,DOLIBARR_API_KEY=,DOLIBARR_MCP_API_KEY=,DOLIBARR_MCP_REDIS_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Nextcloud" "NEXTCLOUD_TOKEN_ENCRYPTION_KEY=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Nextcloud" "NEXTCLOUD_TOKEN_ENCRYPTION_KEY=,NEXTCLOUD_ADMIN_APP_PASSWORD=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "Immich" "IMMICH_API_KEY=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "Caddy" "CADDY_SNIPPET_SAFEHEADERCORSAUTOMATED=safe-header-cors-automated,CADDY_SNIPPET_BASEHEADER=base-header,CADDY_SNIPPET_DEFAULTCSP=default-csp,CADDY_SNIPPET_RELAXEDCSP=relaxed-csp,CADDY_SNIPPET_LOG_TRUE=log_true,CADDY_SNIPPET_LOG_FALSE=log_false,CADDY_SNIPPET_INTERNAL_GUARD=internal_guard,CROWDSEC_API_KEY=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "OpenProject" "OPENPROJECT_SECRET_KEY_BASE=" $CONFIG_FILE false
@@ -45727,8 +46295,6 @@ services:
       --http-disabled
       --no-setup-token
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -46035,8 +46601,6 @@ services:
       - "$ADGUARD_DNS_PORT:${ADGUARD_DNS_PORT}/udp"
       - "127.0.0.1:$ADGUARD_LOCALHOST_PORT:443"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -46675,8 +47239,6 @@ services:
     ports:
       - "127.0.0.1:6565:3000"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-sysutils-grafana:/var/lib/grafana
     environment:
       - GF_USERS_ALLOW_SIGN_UP=false
@@ -46704,8 +47266,6 @@ services:
       - dock-proxy-net
       - dock-privateip-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - ${HSHQ_STACKS_DIR}/sysutils/prometheus:/etc/prometheus
       - v-sysutils-prometheus:/prometheus
       
@@ -46725,8 +47285,6 @@ services:
     networks:
       - int-sysutils-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       - /:/rootfs:ro
@@ -46745,8 +47303,6 @@ services:
       - int-sysutils-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -46775,8 +47331,6 @@ services:
     networks:
       - int-sysutils-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -46804,8 +47358,6 @@ services:
     networks:
       - int-sysutils-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -46831,8 +47383,6 @@ services:
       - int-sysutils-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -46898,8 +47448,6 @@ services:
       - int-sysutils-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-sysutils-grafana:/var/lib/grafana
 
   prometheus:
@@ -46923,8 +47471,6 @@ services:
       - dock-proxy-net
       - dock-privateip-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/sysutils/prometheus:/etc/prometheus
       - v-sysutils-prometheus:/prometheus
       
@@ -46945,8 +47491,6 @@ services:
     networks:
       - int-sysutils-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       - /:/rootfs:ro
@@ -46966,8 +47510,6 @@ services:
       - int-sysutils-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -46987,8 +47529,6 @@ services:
     networks:
       - int-sysutils-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -47010,8 +47550,6 @@ services:
     networks:
       - int-sysutils-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -47032,8 +47570,6 @@ services:
       - int-sysutils-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -50209,8 +50745,6 @@ services:
       - int-sysutils-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-sysutils-grafana:/var/lib/grafana
 
   prometheus:
@@ -50234,8 +50768,6 @@ services:
       - dock-proxy-net
       - dock-privateip-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/sysutils/prometheus:/etc/prometheus
       - v-sysutils-prometheus:/prometheus
       
@@ -50256,8 +50788,6 @@ services:
     networks:
       - int-sysutils-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       - /:/rootfs:ro
@@ -50276,8 +50806,6 @@ services:
     networks:
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -50366,8 +50894,6 @@ services:
       - int-sysutils-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-sysutils-grafana:/var/lib/grafana
 
   prometheus:
@@ -50391,8 +50917,6 @@ services:
       - dock-proxy-net
       - dock-privateip-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/sysutils/prometheus:/etc/prometheus
       - v-sysutils-prometheus:/prometheus
       
@@ -50413,8 +50937,6 @@ services:
     networks:
       - int-sysutils-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       - /:/rootfs:ro
@@ -50434,8 +50956,6 @@ services:
       - int-sysutils-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -50455,8 +50975,6 @@ services:
     networks:
       - int-sysutils-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -50478,8 +50996,6 @@ services:
     networks:
       - int-sysutils-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -50500,8 +51016,6 @@ services:
       - int-sysutils-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -50683,8 +51197,6 @@ services:
     networks:
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -50714,8 +51226,6 @@ services:
     depends_on:
       - ldapserver
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -50744,8 +51254,6 @@ services:
     depends_on:
       - ldapserver
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -51229,8 +51737,6 @@ services:
       - "$MAILU_PORT_6:$MAILU_PORT_6"
       - "$MAILU_PORT_7:$MAILU_PORT_7"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -51249,9 +51755,6 @@ services:
     networks:
       dock-mailu-ext-net:
         ipv4_address: \${SUBNET_PREFIX}.253
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   redis:
     image: $(getScriptImageByContainerName mailu-redis)
@@ -51263,9 +51766,6 @@ services:
       --appendonly no
     networks:
       - dock-mailu-ext-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   admin:
     image: $(getScriptImageByContainerName mailu-admin)
@@ -51281,8 +51781,6 @@ services:
     depends_on:
       - redis
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/initconfig:/initconfig
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/data:/data
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/dkim:/dkim
@@ -51300,8 +51798,6 @@ services:
     depends_on:
       - front
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/mail:/mail
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/overrides/dovecot:/overrides:ro
 
@@ -51317,8 +51813,6 @@ services:
     depends_on:
       - front
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/mailqueue:/queue
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/certs:/certs
       - \${PORTAINER_HSHQ_SSL_DIR}/mail.crt:/certs/mail.crt:ro
@@ -51334,9 +51828,6 @@ services:
       - no-new-privileges:true
     networks:
       - dock-mailu-int-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 #  fts_attachments:
 #    image: $(getScriptImageByContainerName mailu-tika)
@@ -51348,9 +51839,6 @@ services:
 #      - no-new-privileges:true
 #    networks:
 #      - dock-mailu-int-net
-#    volumes:
-#      - /etc/localtime:/etc/localtime:ro
-#      - /etc/timezone:/etc/timezone:ro
 
   antispam:
     image: $(getScriptImageByContainerName mailu-antispam)
@@ -51369,8 +51857,6 @@ services:
     depends_on:
       - front
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/filter:/var/lib/rspamd
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/overrides/rspamd/local:/overrides
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/overrides/rspamd/override:/etc/rspamd/override.d
@@ -51400,8 +51886,6 @@ $is_antivirus_commented_out      - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/clamav:/v
     networks:
       - dock-mailu-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/dav:/data
 
   fetchmail:
@@ -51414,8 +51898,6 @@ $is_antivirus_commented_out      - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/clamav:/v
     networks:
       - dock-mailu-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/data/fetchmail:/data
 
   webmail:
@@ -51430,8 +51912,6 @@ $is_antivirus_commented_out      - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/clamav:/v
     depends_on:
       - imap
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/webmail:/data
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/overrides/roundcube:/overrides:ro
 
@@ -51480,8 +51960,6 @@ services:
       - "$MAILU_PORT_6:$MAILU_PORT_6"
       - "$MAILU_PORT_7:$MAILU_PORT_7"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -51500,9 +51978,6 @@ services:
     networks:
       dock-mailu-ext-net:
         ipv4_address: \${SUBNET_PREFIX}.253
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   redis:
     image: $(getScriptImageByContainerName mailu-redis)
@@ -51514,9 +51989,6 @@ services:
       --appendonly no
     networks:
       - dock-mailu-ext-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   admin:
     image: $(getScriptImageByContainerName mailu-admin)
@@ -51530,8 +52002,6 @@ services:
     depends_on:
       - redis
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/initconfig:/initconfig
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/data:/data
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/dkim:/dkim
@@ -51549,8 +52019,6 @@ services:
     depends_on:
       - front
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/mail:/mail
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/overrides/dovecot:/overrides:ro
 
@@ -51566,8 +52034,6 @@ services:
     depends_on:
       - front
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/mailqueue:/queue
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/certs:/certs
       - \${PORTAINER_HSHQ_SSL_DIR}/mail.crt:/certs/mail.crt:ro
@@ -51583,9 +52049,6 @@ services:
       - no-new-privileges:true
     networks:
       - dock-mailu-int-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 #  fts_attachments:
 #    image: $(getScriptImageByContainerName mailu-tika)
@@ -51597,9 +52060,6 @@ services:
 #      - no-new-privileges:true
 #    networks:
 #      - dock-mailu-int-net
-#    volumes:
-#      - /etc/localtime:/etc/localtime:ro
-#      - /etc/timezone:/etc/timezone:ro
 
   antispam:
     image: $(getScriptImageByContainerName mailu-antispam)
@@ -51618,8 +52078,6 @@ services:
     depends_on:
       - front
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/filter:/var/lib/rspamd
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/overrides/rspamd/local:/overrides
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/overrides/rspamd/override:/etc/rspamd/override.d
@@ -51649,8 +52107,6 @@ $is_antivirus_commented_out      - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/clamav:/v
     networks:
       - dock-mailu-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/dav:/data
 
   fetchmail:
@@ -51663,8 +52119,6 @@ $is_antivirus_commented_out      - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/clamav:/v
     networks:
       - dock-mailu-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/data/fetchmail:/data
 
   webmail:
@@ -51679,8 +52133,6 @@ $is_antivirus_commented_out      - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/clamav:/v
     depends_on:
       - imap
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/webmail:/data
       - \${PORTAINER_HSHQ_STACKS_DIR}/mailu/overrides/roundcube:/overrides:ro
 
@@ -52293,8 +52745,6 @@ services:
       - "$WAZUH_PORT_3:$WAZUH_PORT_3"
       - "$WAZUH_PORT_4:$WAZUH_PORT_4"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_SSL_DIR}/${CERTS_ROOT_CA_NAME}.crt:/etc/ssl/root-ca.pem:ro
       - \${PORTAINER_HSHQ_SSL_DIR}/wazuh.manager.crt:/etc/ssl/filebeat.pem
       - \${PORTAINER_HSHQ_SSL_DIR}/wazuh.manager.key:/etc/ssl/filebeat.key
@@ -52334,8 +52784,6 @@ services:
         soft: 65536
         hard: 65536
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_SSL_DIR}/${CERTS_ROOT_CA_NAME}.crt:/usr/share/wazuh-indexer/config/certs/root-ca.pem:ro
       - \${PORTAINER_HSHQ_SSL_DIR}/wazuh.indexer.crt:/usr/share/wazuh-indexer/config/certs/wazuh.indexer.pem
       - \${PORTAINER_HSHQ_SSL_DIR}/wazuh.indexer.key:/usr/share/wazuh-indexer/config/certs/wazuh.indexer.key
@@ -52359,8 +52807,6 @@ services:
       - int-wazuh-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_SSL_DIR}/${CERTS_ROOT_CA_NAME}.crt:/usr/share/wazuh-dashboard/certs/root-ca.pem:ro
       - \${PORTAINER_HSHQ_SSL_DIR}/wazuh.dashboard.crt:/usr/share/wazuh-dashboard/certs/wazuh-dashboard.pem
       - \${PORTAINER_HSHQ_SSL_DIR}/wazuh.dashboard.key:/usr/share/wazuh-dashboard/certs/wazuh-dashboard-key.pem
@@ -53246,8 +53692,6 @@ services:
     networks:
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -53261,7 +53705,6 @@ networks:
     external: true
 
 EOFCO
-
   cat <<EOFCO > $HOME/collabora.env
 username=$COLLABORA_ADMIN_USERNAME
 password=$COLLABORA_ADMIN_PASSWORD
@@ -53520,6 +53963,7 @@ function installNextcloud()
     sudo rm -f $HOME/nc_apps.tar.gz
     sudo rm -fr $HOME/custom_apps
   fi
+  docker exec -u www-data nextcloud-app php occ --no-warnings config:system:set serverid --value=1
   docker exec -u www-data nextcloud-app php occ --no-warnings config:system:set default_phone_region --type string --value="$DEFAULT_PHONE_REGION"
   docker exec -u www-data nextcloud-app php occ --no-warnings config:system:set allow_local_remote_servers --value=true
   docker exec -u www-data nextcloud-app php occ --no-warnings app:install calendar
@@ -53579,6 +54023,7 @@ function installNextcloud()
   docker exec -u www-data nextcloud-app php occ config:app:set spreed turn_servers --value="[{\"schemes\":\"turn\",\"server\":\"$SUB_COTURN.$HOMESERVER_DOMAIN:$COTURN_PRIMARY_PORT\",\"secret\":\"$COTURN_STATIC_SECRET\",\"protocols\":\"udp,tcp\"}]" > /dev/null 2>&1
   docker exec -u www-data nextcloud-app php occ config:app:set spreed signaling_servers --value="{\"servers\":[{\"server\":\"https:\/\/$SUB_NCTALKHPB.$HOMESERVER_DOMAIN\/standalone-signaling\",\"verify\":true}],\"secret\":\"$NEXTCLOUD_TALKHPB_SIGNALING_SECRET\"}" > /dev/null 2>&1
   docker exec -u www-data nextcloud-app php occ config:app:set spreed recording_servers --value="{\"servers\":[{\"server\":\"https:\/\/$SUB_NCTALKRECORD.$HOMESERVER_DOMAIN\",\"verify\":true}],\"secret\":\"$NEXTCLOUD_TALKHPB_RECORDING_SECRET\"}" > /dev/null 2>&1
+  docker exec -u www-data nextcloud-app php occ config:app:set spreed start_calls --value=1
   docker exec -u www-data nextcloud-app php occ config:app:set spreed enabled --value="yes"
   docker exec -u www-data nextcloud-app php occ --no-warnings app:install richdocuments
   docker exec -u www-data nextcloud-app php occ --no-warnings app:enable richdocuments
@@ -53624,6 +54069,11 @@ function installNextcloud()
   docker exec -u www-data nextcloud-app php occ config:system:set trusted_domains 2 --value=$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN
   docker exec -u www-data nextcloud-app php occ config:system:set enabledPreviewProviders 0 --value="OC\\Preview\\Imaginary"
   docker exec -u www-data nextcloud-app php occ config:system:set preview_imaginary_url --value="http://nextcloud-imaginary:$NEXTCLOUD_IMAGINARY_PORT"
+  docker exec -u www-data nextcloud-app php occ config:system:delete trusted_proxies
+  docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 0 --value=$DOCKER_NETWORK_RESERVED_RANGE
+  if ! [ -z "$RELAYSERVER_WG_SV_IP" ]; then
+    docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 1 --value=${RELAYSERVER_WG_SV_IP}/32
+  fi
   docker exec -u www-data nextcloud-app php occ --no-warnings app:install notify_push
   docker exec -u www-data nextcloud-app php occ --no-warnings app:enable notify_push
   docker exec -u www-data nextcloud-app php occ app_api:daemon:register --net dock-ext --compute_device cpu --set-default --harp --harp_frp_address nextcloud-harp:8782 --harp_shared_key $NEXTCLOUD_HARP_SHARED_KEY harp_proxy_docker "HaRP Proxy (Docker)" docker-install http nextcloud-harp:8780 https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN
@@ -53641,11 +54091,15 @@ function installNextcloud()
   fi
   addSharedDirsNextcloud
   docker exec -u www-data nextcloud-app php occ dav:create-addressbook "$NEXTCLOUD_ADMIN_USERNAME" "Global"
+  docker exec -u www-data nextcloud-app php occ config:app:set dav sendInvitations --value no 2>&1
   docker exec -u www-data nextcloud-app php occ db:add-missing-indices > /dev/null 2>&1
   docker exec -u www-data nextcloud-app php occ maintenance:repair --include-expensive > /dev/null 2>&1
   docker exec -u www-data nextcloud-app php occ background:cron
   docker exec -u www-data nextcloud-app php occ mail:account:create "$NEXTCLOUD_ADMIN_USERNAME" "Nextcloud $(getAdminEmailName)" "$EMAIL_ADMIN_EMAIL_ADDRESS" "mailu-front" 993 ssl "$EMAIL_ADMIN_EMAIL_ADDRESS" "$EMAIL_ADMIN_PASSWORD" "mailu-front" 465 ssl "$EMAIL_ADMIN_EMAIL_ADDRESS" "$EMAIL_ADMIN_PASSWORD" > /dev/null 2>&1
+  docker exec -u www-data nextcloud-app php occ mail:repair:tags > /dev/null 2>&1
   docker exec -u www-data nextcloud-app php occ user:sync-account-data
+  NEXTCLOUD_ADMIN_APP_PASSWORD=$(docker exec -u www-data -e NC_PASS="$NEXTCLOUD_ADMIN_PASSWORD" nextcloud-app php occ user:auth-tokens:add --name="HSHQ" --password-from-env "$NEXTCLOUD_ADMIN_USERNAME" | tail -n 1)
+  updateConfigVar NEXTCLOUD_ADMIN_APP_PASSWORD "$NEXTCLOUD_ADMIN_APP_PASSWORD"
   sleep 5
   cd ~
   docker compose -f $HOME/nextcloud-compose-tmp.yml down -v
@@ -53659,11 +54113,6 @@ function installNextcloud()
     return 5
   fi
   set +e
-  echo "post_max_size=16G" | sudo tee -a $HSHQ_STACKS_DIR/nextcloud/app/.user.ini
-  echo "upload_max_filesize=16G" | sudo tee -a $HSHQ_STACKS_DIR/nextcloud/app/.user.ini
-  echo "memory_limit=2G" | sudo tee -a $HSHQ_STACKS_DIR/nextcloud/app/.user.ini
-  echo "max_input_time=3600" | sudo tee -a $HSHQ_STACKS_DIR/nextcloud/app/.user.ini
-  echo "max_execution_time=3600" | sudo tee -a $HSHQ_STACKS_DIR/nextcloud/app/.user.ini
   #sudo sed -i "s/'overwrite.cli.url'.*/'overwrite.cli.url' => 'https:\/\/$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN',/" $HSHQ_STACKS_DIR/nextcloud/app/config/config.php
   sudo sed -i "/overwriteprotocol.*/a\  'forwarded_for_headers' => ['HTTP_X_FORWARDED_FOR', 'HTTP_X_FORWARDED_PROTO', 'HTTP_X_REAL_IP']," $HSHQ_STACKS_DIR/nextcloud/app/config/config.php
   installStack nextcloud nextcloud-app "ready to handle connections" $HOME/nextcloud.env
@@ -53838,8 +54287,6 @@ services:
     networks:
       - int-nextcloud-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - ${HSHQ_STACKS_DIR}/nextcloud/db:/var/lib/postgresql/data
     environment:
       - TZ=$TZ
@@ -53865,8 +54312,6 @@ services:
       - dock-proxy-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -53895,7 +54340,6 @@ services:
       - MAIL_FROM_ADDRESS=$EMAIL_SMTP_USERNAME
       - MAIL_DOMAIN=$HOMESERVER_DOMAIN
       - "NEXTCLOUD_TRUSTED_DOMAINS=nextcloud-web"
-      - "TRUSTED_PROXIES=$TRUSTED_PROXIES"
       - NEXTCLOUD_DATA_DIR=/var/www/html/data
       - OVERWRITEHOST=$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN
       - OVERWRITECLIURL=https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN
@@ -53920,8 +54364,6 @@ services:
       - dock-proxy-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -53949,7 +54391,6 @@ services:
       - MAIL_FROM_ADDRESS=$EMAIL_SMTP_USERNAME
       - MAIL_DOMAIN=$HOMESERVER_DOMAIN
       - "NEXTCLOUD_TRUSTED_DOMAINS=nextcloud-web"
-      - "TRUSTED_PROXIES=$TRUSTED_PROXIES"
       - NEXTCLOUD_DATA_DIR=/var/www/html/data
 
   nextcloud-imaginary:
@@ -53988,8 +54429,6 @@ services:
       - SIGNALING_SECRET=$NEXTCLOUD_TALKHPB_SIGNALING_SECRET
       - INTERNAL_SECRET=$NEXTCLOUD_TALKHPB_INTERNAL_SECRET
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -54021,8 +54460,6 @@ services:
     cap_drop:
       - NET_RAW
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -54042,8 +54479,6 @@ services:
       - int-nextcloud-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -54067,8 +54502,6 @@ services:
       - int-nextcloud-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -54089,8 +54522,6 @@ services:
       - int-nextcloud-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -54107,9 +54538,6 @@ services:
       --appendonly no
     networks:
       - int-nextcloud-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-nextcloud-data:
@@ -54160,6 +54588,14 @@ networks:
       driver: default
 
 EOFNC
+  cat <<EOFLC > $HSHQ_STACKS_DIR/nextcloud/custom.ini
+post_max_size=16G
+upload_max_filesize=16G
+memory_limit=2G
+max_input_time=3600
+max_execution_time=3600
+EOFLC
+  chmod 644 $HSHQ_STACKS_DIR/nextcloud/custom.ini
   outputComposeNextcloud
   outputMCPConfigNextcloud
   cat <<EOFNC > $HOME/nextcloud.env
@@ -54198,8 +54634,6 @@ services:
       - int-nextcloud-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/dbexport:/dbexport
@@ -54244,8 +54678,6 @@ services:
       - dock-proxy-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -54255,6 +54687,7 @@ services:
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/ldap-app.conf:/etc/openldap/ldap.conf
       - \${PORTAINER_HSHQ_STACKS_DIR}/shared:/shared
       - v-nextcloud-data:/var/www/html
+      - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/custom.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
     environment:
       - OVERWRITEHOST=$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN
       - OVERWRITECLIURL=https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN
@@ -54280,8 +54713,6 @@ services:
       - dock-proxy-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -54290,6 +54721,7 @@ services:
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/ldap-cron.conf:/etc/openldap/ldap.conf
       - \${PORTAINER_HSHQ_STACKS_DIR}/shared:/shared
       - v-nextcloud-data:/var/www/html
+      - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/custom.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
 
   nextcloud-push:
     image: $(getScriptImageByContainerName nextcloud-push)
@@ -54309,8 +54741,6 @@ services:
       - dock-internalmail-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -54318,6 +54748,7 @@ services:
       - \${PORTAINER_HSHQ_SSL_DIR}/nextcloud-push.key:/opt/ssl/nextcloud-push.key
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/ldap-push.conf:/etc/openldap/ldap.conf
       - v-nextcloud-data:/var/www/html
+      - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/custom.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
     environment:
       - PORT=$NEXTCLOUD_PUSH_PORT
       - NEXTCLOUD_URL=http://nextcloud-web
@@ -54358,8 +54789,6 @@ services:
       - SIGNALING_SECRET=$NEXTCLOUD_TALKHPB_SIGNALING_SECRET
       - INTERNAL_SECRET=$NEXTCLOUD_TALKHPB_INTERNAL_SECRET
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -54391,8 +54820,6 @@ services:
     cap_drop:
       - NET_RAW
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -54413,8 +54840,6 @@ services:
       - int-nextcloud-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -54437,8 +54862,6 @@ services:
       - int-nextcloud-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -54460,8 +54883,6 @@ services:
       - int-nextcloud-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -54480,9 +54901,6 @@ services:
     networks:
       - int-nextcloud-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-nextcloud-data:
@@ -55099,6 +55517,7 @@ function performUpdateNextcloud()
       image_update_map[7]="ghcr.io/nextcloud/nextcloud-appapi-harp:v0.4.2,ghcr.io/nextcloud/nextcloud-appapi-harp:v0.4.2"
       image_update_map[8]="ghcr.io/homeserverhq/nextcloud-mcp:v2,ghcr.io/homeserverhq/nextcloud-mcp:v2"
     ;;
+    # Don't forget to output compose and fix the .user.ini mount issue
     *)
       is_upgrade_error=true
       perform_update_report="ERROR ($perform_stack_name): Unknown version (v$perform_stack_ver)"
@@ -55259,8 +55678,6 @@ services:
       - int-nextcloud-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/dbexport:/dbexport
@@ -55305,8 +55722,6 @@ services:
       - dock-proxy-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -55316,6 +55731,7 @@ services:
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/ldap-app.conf:/etc/openldap/ldap.conf
       - \${PORTAINER_HSHQ_STACKS_DIR}/shared:/shared
       - v-nextcloud-data:/var/www/html
+      - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/custom.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
     environment:
       - OVERWRITEHOST=$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN
       - OVERWRITECLIURL=https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN
@@ -55341,8 +55757,6 @@ services:
       - dock-proxy-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -55351,6 +55765,7 @@ services:
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/ldap-cron.conf:/etc/openldap/ldap.conf
       - \${PORTAINER_HSHQ_STACKS_DIR}/shared:/shared
       - v-nextcloud-data:/var/www/html
+      - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/custom.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
 
   nextcloud-push:
     image: mirror.gcr.io/nextcloud:33.0.2-fpm-alpine
@@ -55370,8 +55785,6 @@ services:
       - dock-internalmail-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -55379,6 +55792,7 @@ services:
       - \${PORTAINER_HSHQ_SSL_DIR}/nextcloud-push.key:/opt/ssl/nextcloud-push.key
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/ldap-push.conf:/etc/openldap/ldap.conf
       - v-nextcloud-data:/var/www/html
+      - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/custom.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
     environment:
       - PORT=$NEXTCLOUD_PUSH_PORT
       - NEXTCLOUD_URL=http://nextcloud-web
@@ -55419,8 +55833,6 @@ services:
       - SIGNALING_SECRET=$NEXTCLOUD_TALKHPB_SIGNALING_SECRET
       - INTERNAL_SECRET=$NEXTCLOUD_TALKHPB_INTERNAL_SECRET
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -55452,8 +55864,6 @@ services:
     cap_drop:
       - NET_RAW
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -55474,8 +55884,6 @@ services:
       - int-nextcloud-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -55498,8 +55906,6 @@ services:
       - int-nextcloud-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -55523,8 +55929,6 @@ services:
       - int-nextcloud-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -55546,9 +55950,6 @@ services:
     networks:
       - int-nextcloud-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-nextcloud-data:
@@ -55684,8 +56085,6 @@ services:
       - int-nextcloud-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/nextcloud/dbexport:/dbexport
@@ -55730,8 +56129,6 @@ services:
       - dock-proxy-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -55766,8 +56163,6 @@ services:
       - dock-proxy-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -55795,8 +56190,6 @@ services:
       - dock-internalmail-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -55844,8 +56237,6 @@ services:
       - SIGNALING_SECRET=$NEXTCLOUD_TALKHPB_SIGNALING_SECRET
       - INTERNAL_SECRET=$NEXTCLOUD_TALKHPB_INTERNAL_SECRET
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -55877,8 +56268,6 @@ services:
     cap_drop:
       - NET_RAW
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -55899,8 +56288,6 @@ services:
       - int-nextcloud-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -55923,8 +56310,6 @@ services:
       - int-nextcloud-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -55946,8 +56331,6 @@ services:
       - int-nextcloud-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -55966,9 +56349,6 @@ services:
     networks:
       - int-nextcloud-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-nextcloud-data:
@@ -56138,8 +56518,6 @@ services:
       - int-jitsi-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/jitsi/web:/config:Z
       - \${PORTAINER_HSHQ_STACKS_DIR}/jitsi/web/crontabs:/var/spool/cron/crontabs:Z
       - \${PORTAINER_HSHQ_STACKS_DIR}/jitsi/transcripts:/usr/share/jitsi-meet/transcripts:Z
@@ -56159,8 +56537,6 @@ services:
         aliases:
           - xmpp.meet.jitsi
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/jitsi/prosody/config:/config:Z
       - \${PORTAINER_HSHQ_STACKS_DIR}/jitsi/prosody/prosody-plugins-custom:/prosody-plugins-custom:Z
 
@@ -56177,8 +56553,6 @@ services:
     depends_on:
       - jitsi-prosody
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/jitsi/jicofo:/config:Z
 
   jitsi-jvb:
@@ -56197,8 +56571,6 @@ services:
       - "$JITSI_JVB_PORT:$JITSI_JVB_PORT"
       - "127.0.0.1:$JITSI_COLIBRI_PORT:$JITSI_COLIBRI_PORT"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/jitsi/jvb:/config:Z
 
 networks:
@@ -56466,8 +56838,6 @@ services:
       - int-matrix-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/matrix/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/matrix/dbexport:/dbexport
@@ -56507,8 +56877,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -56529,9 +56897,6 @@ services:
       --appendonly no
     networks:
       - int-matrix-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   matrix-element-private:
     image: $(getScriptImageByContainerName matrix-element-private)
@@ -56542,8 +56907,6 @@ services:
     networks:
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -56558,8 +56921,6 @@ services:
     networks:
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -57079,8 +57440,6 @@ services:
       - int-wikijs-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/wikijs/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/wikijs/dbexport:/dbexport
@@ -57115,8 +57474,6 @@ services:
       - int-wikijs-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_SSL_DIR}/wikijs-web.crt:/certs/wikijs-web.crt
       - \${PORTAINER_HSHQ_SSL_DIR}/wikijs-web.key:/certs/wikijs-web.key
       - v-wikijs-web:/wiki/data/content
@@ -57133,9 +57490,6 @@ services:
     networks:
       - int-wikijs-net
       - dock-aipriv-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-wikijs-web:
@@ -57330,8 +57684,6 @@ services:
       - int-wikijs-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/wikijs/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/wikijs/dbexport:/dbexport
@@ -57366,8 +57718,6 @@ services:
       - int-wikijs-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_SSL_DIR}/wikijs-web.crt:/certs/wikijs-web.crt
       - \${PORTAINER_HSHQ_SSL_DIR}/wikijs-web.key:/certs/wikijs-web.key
       - v-wikijs-web:/wiki/data/content
@@ -57384,9 +57734,6 @@ services:
     networks:
       - int-wikijs-net
       - dock-aipriv-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-wikijs-web:
@@ -57524,8 +57871,6 @@ services:
       - dock-proxy-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -57976,8 +58321,6 @@ services:
       - int-mastodon-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mastodon/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mastodon/dbexport:/dbexport
@@ -58009,9 +58352,6 @@ services:
       --appendonly no
     networks:
       - int-mastodon-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   mastodon-redis-cache:
     image: $(getScriptImageByContainerName mastodon-redis-cache)
@@ -58024,9 +58364,6 @@ services:
       --appendonly no
     networks:
       - int-mastodon-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   mastodon-app:
     image: $(getScriptImageByContainerName mastodon-app)
@@ -58049,8 +58386,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -58075,8 +58410,6 @@ services:
       - int-mastodon-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -58100,8 +58433,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -58121,8 +58452,6 @@ services:
     depends_on:
       - mastodon-app
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -58144,8 +58473,6 @@ services:
 #      - int-mastodon-net
 #      - dock-ext-net
 #    volumes:
-#      - /etc/localtime:/etc/localtime:ro
-#      - /etc/timezone:/etc/timezone:ro
 #      - /etc/ssl/certs:/etc/ssl/certs:ro
 #      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
 #      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -58372,8 +58699,6 @@ services:
     networks:
       - int-mastodon-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - ${HSHQ_STACKS_DIR}/mastodon/db:/var/lib/postgresql/data
 
   mastodon-redis:
@@ -58389,9 +58714,6 @@ services:
       --appendonly no
     networks:
       - int-mastodon-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   mastodon-redis-cache:
     image: $mastodon_redis_image
@@ -58405,9 +58727,6 @@ services:
       --appendonly no
     networks:
       - int-mastodon-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   mastodon-app:
     image: $mastodon_app_image
@@ -58429,8 +58748,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -58699,8 +59016,6 @@ services:
     networks:
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/dozzle/users.yml:/data/users.yml
 
@@ -58861,8 +59176,6 @@ services:
       - int-searxng-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -58885,8 +59198,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -58911,8 +59222,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -58929,9 +59238,6 @@ services:
       --appendonly no
     networks:
       - int-searxng-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 networks:
   dock-proxy-net:
@@ -59307,8 +59613,6 @@ services:
       - int-searxng-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -59331,8 +59635,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -59357,8 +59659,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -59375,9 +59675,6 @@ services:
       --appendonly no
     networks:
       - int-searxng-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 networks:
   dock-proxy-net:
@@ -59509,8 +59806,6 @@ services:
       #- "$UPNP_PORT:$UPNP_PORT/udp"
       - "$JELLYFIN_PORT:$JELLYFIN_PORT/udp"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -59733,8 +60028,6 @@ services:
     networks:
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/filebrowser/filebrowser.json:/.filebrowser.json
       - \${PORTAINER_HSHQ_STACKS_DIR}/filebrowser/srv:/srv
       - \${PORTAINER_HSHQ_STACKS_DIR}/filebrowser/db:/database
@@ -59949,8 +60242,6 @@ services:
       - int-photoprism-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -60029,8 +60320,6 @@ services:
       - int-photoprism-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-photoprism-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/photoprism/dbexport:/dbexport
@@ -60068,8 +60357,6 @@ services:
       - int-photoprism-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -60313,8 +60600,6 @@ services:
     networks:
       - int-guacamole-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - $HSHQ_STACKS_DIR/guacamole/db:/var/lib/mysql
       - $HSHQ_STACKS_DIR/guacamole/init:/docker-entrypoint-initdb.d:ro
     environment:
@@ -60348,8 +60633,6 @@ services:
       - int-guacamole-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/guacamole/db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/guacamole/dbexport:/dbexport
@@ -60380,9 +60663,6 @@ services:
     networks:
       - int-guacamole-net
       - dock-ext-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   guacamole-web:
     image: $(getScriptImageByContainerName guacamole-web)
@@ -60399,8 +60679,6 @@ services:
       - int-guacamole-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -60579,8 +60857,6 @@ services:
     depends_on:
       - authelia-redis
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -60616,8 +60892,6 @@ services:
     networks:
       - int-authelia-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -61167,8 +61441,6 @@ services:
       - int-wordpress-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-wordpress-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMariaDB.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/wordpress/dbexport:/dbexport
@@ -61201,8 +61473,6 @@ services:
       - int-wordpress-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -61221,8 +61491,6 @@ services:
       - int-wordpress-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -61359,8 +61627,6 @@ services:
       - int-wordpress-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-wordpress-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/wordpress/dbexport:/dbexport
@@ -61393,8 +61659,6 @@ services:
       - int-wordpress-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -61413,8 +61677,6 @@ services:
       - int-wordpress-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -61563,8 +61825,6 @@ services:
       - int-ghost-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-ghost-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/ghost/dbexport:/dbexport
@@ -61599,8 +61859,6 @@ services:
       - int-ghost-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -61829,8 +62087,6 @@ services:
       - int-peertube-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/peertube/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/peertube/dbexport:/dbexport
@@ -61867,8 +62123,6 @@ services:
     ports:
       - "$PEERTUBE_RDP_PORT:$PEERTUBE_RDP_PORT"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -61889,9 +62143,6 @@ services:
       --appendonly no
     networks:
       - int-peertube-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-peertube-assets:
@@ -62345,8 +62596,6 @@ services:
     ports:
       - "$HOMEASSISTANT_DB_LOCALHOST_PORT:5432"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/homeassistant/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/homeassistant/dbexport:/dbexport
@@ -62382,8 +62631,6 @@ services:
       - homeassistant-db
     network_mode: host
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -62407,8 +62654,6 @@ services:
       - dock-proxy-net
       - dock-privateip-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -62431,8 +62676,6 @@ services:
     networks:
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -62455,8 +62698,6 @@ services:
       - dock-proxy-net
       - dock-privateip-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/homeassistant/tasmoadmin:/data
 
   homeassistant-mcp:
@@ -62474,8 +62715,6 @@ services:
       - dock-privateip-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -62800,8 +63039,6 @@ services:
     ports:
       - "$HOMEASSISTANT_DB_LOCALHOST_PORT:5432"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/homeassistant/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/homeassistant/dbexport:/dbexport
@@ -62837,8 +63074,6 @@ services:
       - homeassistant-db
     network_mode: host
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -62862,8 +63097,6 @@ services:
       - dock-proxy-net
       - dock-privateip-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -62886,8 +63119,6 @@ services:
     networks:
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -62910,8 +63141,6 @@ services:
       - dock-proxy-net
       - dock-privateip-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/homeassistant/tasmoadmin:/data
 
   homeassistant-mcp:
@@ -62929,8 +63158,6 @@ services:
       - dock-privateip-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -63160,8 +63387,6 @@ services:
       - int-gitlab-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/gitlab/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/gitlab/dbexport:/dbexport
@@ -63195,8 +63420,6 @@ services:
       - dock-ldap-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -63221,9 +63444,6 @@ services:
       --appendonly no
     networks:
       - int-gitlab-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 networks:
   dock-proxy-net:
@@ -63530,8 +63750,6 @@ services:
       - int-vaultwarden-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/vaultwarden/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/vaultwarden/dbexport:/dbexport
@@ -63567,8 +63785,6 @@ services:
       - dock-proxy-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -63590,8 +63806,6 @@ services:
       - int-vaultwarden-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -63858,8 +64072,6 @@ services:
       - int-discourse-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/discourse/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/discourse/dbexport:/dbexport
@@ -63894,8 +64106,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -63916,8 +64126,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -63935,9 +64143,6 @@ services:
       --appendonly no
     networks:
       - int-discourse-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-discourse-data:
@@ -64173,8 +64378,6 @@ services:
       - "$SYNCTHING_DISC_PORT:$SYNCTHING_DISC_PORT/udp"
       - "127.0.0.1:$SYNCTHING_LOCAL_WEB_PORT:$SYNCTHING_LOCAL_WEB_PORT"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -64373,8 +64576,6 @@ services:
     networks:
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -64412,8 +64613,6 @@ services:
       #- dock-ext-net
       - dock-privateip-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -64637,8 +64836,6 @@ services:
       - int-shlink-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/shlink/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/shlink/dbexport:/dbexport
@@ -64671,8 +64868,6 @@ services:
       - int-shlink-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -64690,8 +64885,6 @@ services:
       - int-shlink-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -64709,9 +64902,6 @@ services:
       --appendonly no
     networks:
       - int-shlink-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 networks:
   dock-proxy-net:
@@ -65084,8 +65274,6 @@ services:
       - int-firefly-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/firefly/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/firefly/dbexport:/dbexport
@@ -65121,8 +65309,6 @@ services:
       - dock-proxy-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -65142,8 +65328,6 @@ services:
       - int-firefly-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -65162,8 +65346,6 @@ services:
       - int-firefly-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -65187,8 +65369,6 @@ services:
       - int-firefly-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -65205,9 +65385,6 @@ services:
       --appendonly no
     networks:
       - int-firefly-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-firefly-db:
@@ -65565,8 +65742,6 @@ services:
       - dock-proxy-net
       - int-excalidraw-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -65583,8 +65758,6 @@ services:
       - dock-proxy-net
       - int-excalidraw-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -65601,8 +65774,6 @@ services:
       - dock-ext-net
       - int-excalidraw-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -65620,8 +65791,6 @@ services:
       - dock-proxy-net
       - int-excalidraw-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -65638,8 +65807,6 @@ services:
       - int-excalidraw-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -65658,8 +65825,6 @@ services:
     networks:
       - int-excalidraw-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -65861,8 +66026,6 @@ services:
       - dock-proxy-net
       - int-excalidraw-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -65879,8 +66042,6 @@ services:
       - dock-proxy-net
       - int-excalidraw-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -65897,8 +66058,6 @@ services:
       - dock-proxy-net
       - int-excalidraw-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -65916,8 +66075,6 @@ services:
       - dock-proxy-net
       - int-excalidraw-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -65934,8 +66091,6 @@ services:
       - int-excalidraw-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -65954,8 +66109,6 @@ services:
     networks:
       - int-excalidraw-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -66162,8 +66315,6 @@ services:
     networks:
       - int-drawio-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-drawio-fonts:/usr/share/fonts/drawio
 
   drawio-export:
@@ -66177,8 +66328,6 @@ services:
     networks:
       - int-drawio-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-drawio-fonts:/usr/share/fonts/drawio
 
   drawio-web:
@@ -66195,9 +66344,6 @@ services:
     networks:
       - dock-proxy-net
       - int-drawio-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   drawio-nextai:
     image: $(getScriptImageByContainerName drawio-nextai)
@@ -66215,9 +66361,6 @@ services:
       - dock-proxy-net
       - dock-aipriv-net
       - int-drawio-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-drawio-fonts:
@@ -66364,8 +66507,6 @@ services:
     networks:
       - int-drawio-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-drawio-fonts:/usr/share/fonts/drawio
 
   drawio-export:
@@ -66379,8 +66520,6 @@ services:
     networks:
       - int-drawio-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-drawio-fonts:/usr/share/fonts/drawio
 
   drawio-web:
@@ -66397,9 +66536,6 @@ services:
     networks:
       - dock-proxy-net
       - int-drawio-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   drawio-nextai:
     image: ghcr.io/dayuanjiang/next-ai-draw-io:sha-5007c7b
@@ -66417,9 +66553,6 @@ services:
       - dock-proxy-net
       - dock-aipriv-net
       - int-drawio-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-drawio-fonts:
@@ -66790,8 +66923,6 @@ services:
       - int-invidious-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/invidious/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/invidious/dbexport:/dbexport
@@ -67025,8 +67156,6 @@ services:
       - int-gitea-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/gitea/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/gitea/dbexport:/dbexport
@@ -67065,8 +67194,6 @@ services:
     #ports:
     #  - "2222:22"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -67084,8 +67211,6 @@ services:
       - int-gitea-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -67268,8 +67393,6 @@ services:
       - int-gitea-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/gitea/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/gitea/dbexport:/dbexport
@@ -67308,8 +67431,6 @@ services:
     #ports:
     #  - "2222:22"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -67327,8 +67448,6 @@ services:
       - int-gitea-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -67450,8 +67569,6 @@ services:
       - int-mealie-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mealie/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mealie/dbexport:/dbexport
@@ -67489,8 +67606,6 @@ services:
       - dock-aipriv-net
       - int-mealie-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -67509,8 +67624,6 @@ services:
       - dock-aipriv-net
       - int-mealie-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -67740,8 +67853,6 @@ services:
       - int-mealie-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mealie/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mealie/dbexport:/dbexport
@@ -67779,8 +67890,6 @@ services:
       - dock-aipriv-net
       - int-mealie-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -67799,8 +67908,6 @@ services:
       - dock-aipriv-net
       - int-mealie-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -67982,8 +68089,6 @@ services:
     networks:
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -68131,8 +68236,6 @@ services:
       - dock-proxy-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/ntfy/cache:/var/cache/ntfy
       - \${PORTAINER_HSHQ_STACKS_DIR}/ntfy/etc:/etc/ntfy
       - \${PORTAINER_HSHQ_STACKS_DIR}/ntfy/etc/server.yml:/etc/ntfy/server.yml
@@ -68629,9 +68732,6 @@ services:
       - no-new-privileges:true
     networks:
       - dock-proxy-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 networks:
   dock-proxy-net:
@@ -68743,8 +68843,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -68922,8 +69020,6 @@ services:
     networks:
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -68943,8 +69039,6 @@ services:
       - dock-ldap-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -69127,8 +69221,6 @@ services:
       - dock-proxy-net
       - dock-privateip-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -69321,8 +69413,6 @@ services:
       - int-linkwarden-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/linkwarden/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/linkwarden/dbexport:/dbexport
@@ -69357,8 +69447,6 @@ services:
       - int-linkwarden-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -69378,8 +69466,6 @@ services:
       - int-linkwarden-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -69727,8 +69813,6 @@ services:
       - int-linkwarden-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/linkwarden/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/linkwarden/dbexport:/dbexport
@@ -69763,8 +69847,6 @@ services:
       - int-linkwarden-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -69783,8 +69865,6 @@ services:
       - int-linkwarden-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -69895,8 +69975,6 @@ services:
       - int-linkwarden-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/linkwarden/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/linkwarden/dbexport:/dbexport
@@ -69931,8 +70009,6 @@ services:
       - int-linkwarden-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -69952,8 +70028,6 @@ services:
       - int-linkwarden-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -70055,8 +70129,6 @@ services:
     networks:
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/stirlingpdf/configs:/configs
       - \${PORTAINER_HSHQ_NONBACKUP_DIR}/stirlingpdf/logs:/logs
       - \${PORTAINER_HSHQ_NONBACKUP_DIR}/stirlingpdf/traindata:/usr/share/tesseract-ocr/5/tessdata
@@ -70301,8 +70373,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -70325,8 +70395,6 @@ services:
       - int-bar-assistant-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -70345,9 +70413,6 @@ services:
     networks:
       - int-bar-assistant-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   bar-assistant-saltrim:
     image: $(getScriptImageByContainerName bar-assistant-saltrim)
@@ -70368,8 +70433,6 @@ services:
       - int-bar-assistant-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -70388,8 +70451,6 @@ services:
     depends_on:
       - bar-assistant-app
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -70408,8 +70469,6 @@ services:
       - int-bar-assistant-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -70664,8 +70723,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -70688,8 +70745,6 @@ services:
       - int-bar-assistant-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -70714,8 +70769,6 @@ services:
       - int-bar-assistant-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -70734,8 +70787,6 @@ services:
     depends_on:
       - bar-assistant-app
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -70757,8 +70808,6 @@ services:
     depends_on:
       - bar-assistant-app
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -70776,9 +70825,6 @@ services:
     networks:
       - int-bar-assistant-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-bar-assistant-app:
@@ -70900,8 +70946,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -70924,8 +70968,6 @@ services:
       - int-bar-assistant-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -70944,9 +70986,6 @@ services:
     networks:
       - int-bar-assistant-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   bar-assistant-saltrim:
     image: mirror.gcr.io/barassistant/salt-rim:4.15.0
@@ -70967,8 +71006,6 @@ services:
       - int-bar-assistant-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -70987,8 +71024,6 @@ services:
     depends_on:
       - bar-assistant-app
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -71007,8 +71042,6 @@ services:
       - int-bar-assistant-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -71176,8 +71209,6 @@ services:
       - int-freshrss-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/freshrss/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/freshrss/dbexport:/dbexport
@@ -71466,8 +71497,6 @@ services:
       - int-keila-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/keila/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/keila/dbexport:/dbexport
@@ -71503,8 +71532,6 @@ services:
       - dock-proxy-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -71523,8 +71550,6 @@ services:
       - int-keila-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -71720,8 +71745,6 @@ services:
       - int-keila-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/keila/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/keila/dbexport:/dbexport
@@ -71757,8 +71780,6 @@ services:
       - dock-proxy-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -71777,8 +71798,6 @@ services:
       - int-keila-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -71951,8 +71970,6 @@ services:
       - int-wallabag-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/wallabag/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/wallabag/dbexport:/dbexport
@@ -71984,9 +72001,6 @@ services:
       --appendonly no
     networks:
       - int-wallabag-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   wallabag-app:
     image: $(getScriptImageByContainerName wallabag-app)
@@ -72004,8 +72018,6 @@ services:
       - dock-internalmail-net
       - int-wallabag-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -72207,8 +72219,6 @@ services:
     networks:
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/jupyter/notebooks:/opt/notebooks
 
 networks:
@@ -72571,8 +72581,6 @@ services:
       - int-paperless-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/paperless/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/paperless/dbexport:/dbexport
@@ -72607,9 +72615,6 @@ services:
       - "--chromium-allow-list=file:///tmp/.*"
     networks:
       - int-paperless-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   paperless-tika:
     image: $(getScriptImageByContainerName paperless-tika)
@@ -72621,9 +72626,6 @@ services:
       - no-new-privileges:true
     networks:
       - int-paperless-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   paperless-app:
     image: $(getScriptImageByContainerName paperless-app)
@@ -72645,8 +72647,6 @@ services:
       - dock-aipriv-net
       - int-paperless-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -72676,8 +72676,6 @@ services:
     depends_on:
       - paperless-app
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -72699,8 +72697,6 @@ services:
     depends_on:
       - paperless-app
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -72722,8 +72718,6 @@ services:
       - dock-aipriv-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -72740,9 +72734,6 @@ services:
     networks:
       - int-paperless-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-paperless-data:
@@ -73289,8 +73280,6 @@ services:
       - int-paperless-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/paperless/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/paperless/dbexport:/dbexport
@@ -73325,9 +73314,6 @@ services:
       - "--chromium-allow-list=file:///tmp/.*"
     networks:
       - int-paperless-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   paperless-tika:
     image: mirror.gcr.io/apache/tika:3.2.3.0-full
@@ -73339,9 +73325,6 @@ services:
       - no-new-privileges:true
     networks:
       - int-paperless-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   paperless-app:
     image: ghcr.io/paperless-ngx/paperless-ngx:2.20.1
@@ -73362,8 +73345,6 @@ services:
       - dock-privateip-net
       - int-paperless-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -73392,8 +73373,6 @@ services:
     depends_on:
       - paperless-app
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -73412,9 +73391,6 @@ services:
     networks:
       - int-paperless-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-paperless-data:
@@ -73485,8 +73461,6 @@ services:
       - int-paperless-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/paperless/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/paperless/dbexport:/dbexport
@@ -73521,9 +73495,6 @@ services:
       - "--chromium-allow-list=file:///tmp/.*"
     networks:
       - int-paperless-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   paperless-tika:
     image: mirror.gcr.io/apache/tika:3.2.3.0-full
@@ -73535,9 +73506,6 @@ services:
       - no-new-privileges:true
     networks:
       - int-paperless-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   paperless-app:
     image: ghcr.io/paperless-ngx/paperless-ngx:2.20.1
@@ -73558,8 +73526,6 @@ services:
       - dock-privateip-net
       - int-paperless-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -73588,8 +73554,6 @@ services:
     depends_on:
       - paperless-app
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -73611,8 +73575,6 @@ services:
     depends_on:
       - paperless-app
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -73632,9 +73594,6 @@ services:
     networks:
       - int-paperless-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-paperless-data:
@@ -73705,8 +73664,6 @@ services:
       - int-paperless-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/paperless/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/paperless/dbexport:/dbexport
@@ -73741,9 +73698,6 @@ services:
       - "--chromium-allow-list=file:///tmp/.*"
     networks:
       - int-paperless-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   paperless-tika:
     image: mirror.gcr.io/apache/tika:3.3.0.0-full
@@ -73755,9 +73709,6 @@ services:
       - no-new-privileges:true
     networks:
       - int-paperless-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   paperless-app:
     image: ghcr.io/paperless-ngx/paperless-ngx:2.20.13
@@ -73779,8 +73730,6 @@ services:
       - dock-aipriv-net
       - int-paperless-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -73809,8 +73758,6 @@ services:
     depends_on:
       - paperless-app
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -73832,8 +73779,6 @@ services:
     depends_on:
       - paperless-app
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -73856,8 +73801,6 @@ services:
     depends_on:
       - paperless-app
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -73874,9 +73817,6 @@ services:
     networks:
       - int-paperless-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-paperless-data:
@@ -74200,8 +74140,6 @@ services:
       - int-paperless-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/paperless/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/paperless/dbexport:/dbexport
@@ -74236,9 +74174,6 @@ services:
       - "--chromium-allow-list=file:///tmp/.*"
     networks:
       - int-paperless-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   paperless-tika:
     image: mirror.gcr.io/apache/tika:3.3.1.0-full
@@ -74250,9 +74185,6 @@ services:
       - no-new-privileges:true
     networks:
       - int-paperless-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   paperless-app:
     image: ghcr.io/homeserverhq/paperless-ngx:v3.0.5
@@ -74274,8 +74206,6 @@ services:
       - dock-aipriv-net
       - int-paperless-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -74305,8 +74235,6 @@ services:
     depends_on:
       - paperless-app
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -74328,8 +74256,6 @@ services:
     depends_on:
       - paperless-app
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -74350,8 +74276,6 @@ services:
       - int-paperless-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -74368,9 +74292,6 @@ services:
     networks:
       - int-paperless-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-paperless-data:
@@ -74540,8 +74461,6 @@ services:
       - int-speedtest-tracker-local-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/speedtest-tracker-local/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/speedtest-tracker-local/dbexport:/dbexport
@@ -74577,8 +74496,6 @@ services:
       - dock-internalmail-net
       - int-speedtest-tracker-local-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -74808,8 +74725,6 @@ services:
       - int-speedtest-tracker-vpn-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/speedtest-tracker-vpn/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/speedtest-tracker-vpn/dbexport:/dbexport
@@ -74846,8 +74761,6 @@ services:
       - dock-internalmail-net
       - int-speedtest-tracker-vpn-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -75083,8 +74996,6 @@ services:
     depends_on:
       - changedetection-playwright-chrome
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -75102,8 +75013,6 @@ services:
       - int-changedetection-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -75308,8 +75217,6 @@ services:
       - int-huginn-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/huginn/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/huginn/dbexport:/dbexport
@@ -75343,8 +75250,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -75520,8 +75425,6 @@ services:
       - "$COTURN_SECONDARY_PORT:$COTURN_SECONDARY_PORT/udp"
       - "${COTURN_COMMS_MIN_PORT}-${COTURN_COMMS_MAX_PORT}:${COTURN_COMMS_MIN_PORT}-${COTURN_COMMS_MAX_PORT}/udp"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -75752,8 +75655,6 @@ services:
     networks:
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -75951,8 +75852,6 @@ services:
       - int-piped-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/piped/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/piped/dbexport:/dbexport
@@ -75987,9 +75886,6 @@ services:
     networks:
       - int-piped-net
       - dock-ext-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   piped-proxy:
     image: $(getScriptImageByContainerName piped-proxy)
@@ -76003,8 +75899,6 @@ services:
       - int-piped-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-piped-proxy:/app/socket
 
   piped-api:
@@ -76021,8 +75915,6 @@ services:
     depends_on:
       - piped-db
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/piped/config/config.properties:/app/config.properties:ro
 
   piped-cron:
@@ -76040,8 +75932,6 @@ services:
     depends_on:
       - piped-web
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/piped/cron/updateSubs.sh:/updateSubs.sh
     labels:
       - "ofelia.enabled=true"
@@ -76064,8 +75954,6 @@ services:
       - piped-proxy
       - piped-api
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/piped/web/nginx.conf:/etc/nginx/nginx.conf:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/piped/web/pipedapi.conf:/etc/nginx/conf.d/pipedapi.conf:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/piped/web/pipedproxy.conf:/etc/nginx/conf.d/pipedproxy.conf:ro
@@ -76378,8 +76266,6 @@ services:
       - dock-proxy-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -76407,8 +76293,6 @@ services:
       - int-grampsweb-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -76435,8 +76319,6 @@ services:
     networks:
       - int-grampsweb-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-grampsweb-redis:/data
 
 volumes:
@@ -76707,8 +76589,6 @@ services:
       - int-penpot-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/penpot/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/penpot/dbexport:/dbexport
@@ -76742,8 +76622,6 @@ services:
       - int-penpot-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -76764,8 +76642,6 @@ services:
       - dock-internalmail-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -76783,8 +76659,6 @@ services:
     networks:
       - int-penpot-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -76803,9 +76677,6 @@ services:
       --appendonly no
     networks:
       - int-penpot-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-penpot-db:
@@ -77060,8 +76931,6 @@ services:
       - int-espocrm-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-espocrm-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/espocrm/dbexport:/dbexport
@@ -77098,8 +76967,6 @@ services:
       - dock-ldap-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -77121,8 +76988,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -77144,8 +77009,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -77425,8 +77288,6 @@ services:
       - int-immich-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/immich/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/immich/dbexport:/dbexport
@@ -77460,8 +77321,6 @@ services:
       - dock-internalmail-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -77483,8 +77342,6 @@ services:
       - int-immich-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -77504,9 +77361,6 @@ services:
     networks:
       - int-immich-net
       - dock-aipriv-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   immich-redis:
     image: $(getScriptImageByContainerName immich-redis)
@@ -77521,9 +77375,6 @@ services:
     networks:
       - int-immich-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-immich-cache:
@@ -77993,8 +77844,6 @@ services:
       - int-immich-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/immich/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/immich/dbexport:/dbexport
@@ -78028,8 +77877,6 @@ services:
       - dock-internalmail-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -78051,8 +77898,6 @@ services:
       - int-immich-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -78072,9 +77917,6 @@ services:
     networks:
       - int-immich-net
       - dock-aipriv-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   immich-redis:
     image:  mirror.gcr.io/valkey/valkey:alpine3.23
@@ -78089,9 +77931,6 @@ services:
     networks:
       - int-immich-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-immich-cache:
@@ -78294,8 +78133,6 @@ services:
     networks:
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -78491,8 +78328,6 @@ services:
       - int-matomo-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-matomo-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/matomo/dbexport:/dbexport
@@ -78527,8 +78362,6 @@ services:
       - int-matomo-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -78548,8 +78381,6 @@ services:
     depends_on:
       - matomo-app
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -78797,8 +78628,6 @@ services:
       - int-pastefy-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-pastefy-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/pastefy/dbexport:/dbexport
@@ -78833,8 +78662,6 @@ services:
       - int-pastefy-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -78989,8 +78816,6 @@ services:
     networks:
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -79200,8 +79025,6 @@ services:
       - int-aistack-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - ${HSHQ_STACKS_DIR}/aistack/mindsdb/db:/var/lib/postgresql/data
       - ${HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - ${HSHQ_STACKS_DIR}/aistack/mindsdb/dbexport:/dbexport
@@ -79224,8 +79047,6 @@ services:
       - dock-internalmail-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -79244,8 +79065,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -79267,8 +79086,6 @@ services:
     environment:
       - HOSTNAME=0.0.0.0
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -79284,9 +79101,6 @@ services:
       --appendonly no
     networks:
       - int-aistack-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-aistack-mindsdb-app:
@@ -79344,8 +79158,6 @@ services:
       - int-aistack-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/aistack/mindsdb/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/aistack/mindsdb/dbexport:/dbexport
@@ -79383,8 +79195,6 @@ services:
       - dock-internalmail-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -79403,8 +79213,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -79426,8 +79234,6 @@ services:
     environment:
       - HOSTNAME=0.0.0.0
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -79443,9 +79249,6 @@ services:
       --appendonly no
     networks:
       - int-aistack-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-aistack-mindsdb-app:
@@ -79807,8 +79610,6 @@ services:
       - int-pixelfed-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-pixelfed-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/pixelfed/dbexport:/dbexport
@@ -79846,8 +79647,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -79877,8 +79676,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -79900,9 +79697,6 @@ services:
       --appendonly no
     networks:
       - int-pixelfed-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-pixelfed-appstorage:
@@ -81286,8 +81080,6 @@ services:
       - int-yamtrack-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/yamtrack/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/yamtrack/dbexport:/dbexport
@@ -81322,8 +81114,6 @@ services:
       - int-yamtrack-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -81340,9 +81130,6 @@ services:
       --appendonly no
     networks:
       - int-yamtrack-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-yamtrack-db:
@@ -82003,8 +81790,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -82023,8 +81808,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -82043,8 +81826,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -82063,8 +81844,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -82083,8 +81862,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -82103,8 +81880,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -82123,8 +81898,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -82375,8 +82148,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -82545,8 +82316,6 @@ services:
       - "$QBITTORRENT_PORT:$QBITTORRENT_PORT"
       - "$QBITTORRENT_PORT:$QBITTORRENT_PORT/udp"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -82683,8 +82452,6 @@ services:
       - int-ombi-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-ombi-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/ombi/dbexport:/dbexport
@@ -82720,8 +82487,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -82897,8 +82662,6 @@ services:
       - int-meshcentral-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-meshcentral-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/meshcentral/dbexport:/dbexport
@@ -82940,8 +82703,6 @@ services:
       - dock-ldap-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -83195,8 +82956,6 @@ services:
     networks:
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -83328,8 +83087,6 @@ services:
       - int-adminer-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-adminer-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/adminer/dbexport:/dbexport
@@ -83369,8 +83126,6 @@ services:
       - dock-proxy-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -83424,7 +83179,6 @@ MYSQL_ROOT_PASSWORD=$ADMINER_DATABASE_ROOT_PASSWORD
 MYSQL_USER=$ADMINER_DATABASE_USER
 MYSQL_PASSWORD=$ADMINER_DATABASE_USER_PASSWORD
 EOFMT
-
 }
 
 function performUpdateAdminer()
@@ -83564,8 +83318,6 @@ services:
       - int-budibase-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-budibase-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/budibase/dbexport:/dbexport
@@ -83598,8 +83350,6 @@ services:
       - int-budibase-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-budibase-couchdb:/opt/couchdb/data
 
   budibase-app:
@@ -83618,8 +83368,6 @@ services:
       - dock-internalmail-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -83643,8 +83391,6 @@ services:
       - dock-internalmail-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -83663,8 +83409,6 @@ services:
     networks:
       - int-budibase-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -83688,8 +83432,6 @@ services:
       - dock-proxy-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -83705,9 +83447,6 @@ services:
       --appendonly no
     networks:
       - int-budibase-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-budibase-db:
@@ -83946,8 +83685,6 @@ services:
       - dock-internalmail-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -84155,8 +83892,6 @@ services:
       - int-standardnotes-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-standardnotes-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/standardnotes/dbexport:/dbexport
@@ -84191,8 +83926,6 @@ services:
       - int-standardnotes-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -84213,8 +83946,6 @@ services:
       - int-standardnotes-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -84232,8 +83963,6 @@ services:
       - int-standardnotes-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -84249,9 +83978,6 @@ services:
       --appendonly no
     networks:
       - int-standardnotes-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-standardnotes-db:
@@ -84680,8 +84406,6 @@ services:
       - int-metabase-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/metabase/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/metabase/dbexport:/dbexport
@@ -84720,8 +84444,6 @@ services:
       - dock-ldap-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -84995,8 +84717,6 @@ services:
       - int-kanboard-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/kanboard/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/kanboard/dbexport:/dbexport
@@ -85033,8 +84753,6 @@ services:
       - dock-ext-net
       - int-kanboard-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -85253,8 +84971,6 @@ services:
       - int-wekan-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-wekan-db:/data/db
       - v-wekan-dbexport:/dump
 
@@ -85274,8 +84990,6 @@ services:
       - dock-ext-net
       - int-wekan-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -85529,8 +85243,6 @@ services:
       - int-revolt-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-revolt-db:/data/db
       - v-revolt-dbexport:/dump
 
@@ -85545,9 +85257,6 @@ services:
       --appendonly no
     networks:
       - int-revolt-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   revolt-rabbitmq:
     image: $(getScriptImageByContainerName revolt-rabbitmq)
@@ -85560,8 +85269,6 @@ services:
     networks:
       - int-revolt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -85608,8 +85315,6 @@ services:
         wait \\\$MINIO_PID
       "
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -85627,8 +85332,6 @@ services:
       - dock-proxy-net
       - int-revolt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -85653,8 +85356,6 @@ services:
       - dock-internalmail-net
       - int-revolt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -85675,8 +85376,6 @@ services:
       - dock-internalmail-net
       - int-revolt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -85693,8 +85392,6 @@ services:
     networks:
       - int-revolt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -85713,8 +85410,6 @@ services:
       - dock-internalmail-net
       - int-revolt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -85732,8 +85427,6 @@ services:
       - dock-internalmail-net
       - int-revolt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -85754,8 +85447,6 @@ services:
       - int-revolt-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -85778,8 +85469,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -86245,8 +85934,6 @@ services:
       - int-revolt-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-revolt-db:/data/db
       - v-revolt-dbexport:/dump
 
@@ -86261,9 +85948,6 @@ services:
       --appendonly no
     networks:
       - int-revolt-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   revolt-rabbitmq:
     image: mirror.gcr.io/rabbitmq:4.1.4
@@ -86276,8 +85960,6 @@ services:
     networks:
       - int-revolt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -86324,8 +86006,6 @@ services:
         wait \\\$MINIO_PID
       "
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -86343,8 +86023,6 @@ services:
       - dock-proxy-net
       - int-revolt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -86369,8 +86047,6 @@ services:
       - dock-internalmail-net
       - int-revolt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -86391,8 +86067,6 @@ services:
       - dock-internalmail-net
       - int-revolt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -86409,8 +86083,6 @@ services:
     networks:
       - int-revolt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -86429,8 +86101,6 @@ services:
       - dock-internalmail-net
       - int-revolt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -86448,8 +86118,6 @@ services:
       - dock-internalmail-net
       - int-revolt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -86470,8 +86138,6 @@ services:
       - int-revolt-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -86494,8 +86160,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -86632,8 +86296,6 @@ services:
       - int-frappe-hr-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-frappe-hr-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/frappe-hr/dbexport:/dbexport
@@ -86675,8 +86337,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -86694,9 +86354,6 @@ services:
       --appendonly no
     networks:
       - int-frappe-hr-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-frappe-hr-db:
@@ -86888,8 +86545,6 @@ services:
       - int-minthcm-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-minthcm-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/minthcm/dbexport:/dbexport
@@ -86928,8 +86583,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -86948,8 +86601,6 @@ services:
     networks:
       - int-minthcm-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -87145,8 +86796,6 @@ services:
       - dock-proxy-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -87297,8 +86946,6 @@ services:
       - int-twenty-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/twenty/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/twenty/dbexport:/dbexport
@@ -87338,8 +86985,6 @@ services:
       - DISABLE_DB_MIGRATIONS=false
       - DISABLE_CRON_JOBS_REGISTRATION=false
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -87365,8 +87010,6 @@ services:
       - DISABLE_DB_MIGRATIONS=true
       - DISABLE_CRON_JOBS_REGISTRATION=true
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -87399,8 +87042,6 @@ services:
         wait \\\$MINIO_PID
       "
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -87419,8 +87060,6 @@ services:
       - int-twenty-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -87437,9 +87076,6 @@ services:
       --maxmemory-policy noeviction
     networks:
       - int-twenty-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-twenty-data:
@@ -87554,7 +87190,7 @@ function performOnboardingTwenty()
     t_admin_caldav_host="https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN/remote.php/dav"
     t_admin_caldav_port="443"
     t_admin_caldav_user="$NEXTCLOUD_ADMIN_USERNAME"
-    t_admin_caldav_pass="$NEXTCLOUD_ADMIN_PASSWORD"
+    t_admin_caldav_pass="$NEXTCLOUD_ADMIN_APP_PASSWORD"
     t_admin_caldav_sec="SSL_TLS"
   fi
   log(){ echo "$*" >&2; }
@@ -87923,8 +87559,6 @@ services:
       - int-twenty-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/twenty/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/twenty/dbexport:/dbexport
@@ -87963,8 +87597,6 @@ services:
       - DISABLE_DB_MIGRATIONS=false
       - DISABLE_CRON_JOBS_REGISTRATION=false
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -87989,8 +87621,6 @@ services:
       - DISABLE_DB_MIGRATIONS=true
       - DISABLE_CRON_JOBS_REGISTRATION=true
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -88008,9 +87638,6 @@ services:
       --maxmemory-policy noeviction
     networks:
       - int-twenty-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   twenty-minio:
     image: mirror.gcr.io/minio/minio:RELEASE.2025-09-07T16-13-09Z
@@ -88039,8 +87666,6 @@ services:
         wait \\\$MINIO_PID
       "
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -88100,8 +87725,6 @@ services:
       - int-twenty-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/twenty/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/twenty/dbexport:/dbexport
@@ -88141,8 +87764,6 @@ services:
       - DISABLE_DB_MIGRATIONS=false
       - DISABLE_CRON_JOBS_REGISTRATION=false
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -88168,8 +87789,6 @@ services:
       - DISABLE_DB_MIGRATIONS=true
       - DISABLE_CRON_JOBS_REGISTRATION=true
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -88202,8 +87821,6 @@ services:
         wait \\\$MINIO_PID
       "
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -88222,8 +87839,6 @@ services:
       - int-twenty-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -88240,9 +87855,6 @@ services:
       --maxmemory-policy noeviction
     networks:
       - int-twenty-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-twenty-data:
@@ -88449,8 +88061,6 @@ services:
       - int-odoo-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/odoo/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/odoo/dbexport:/dbexport
@@ -88486,8 +88096,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -88683,8 +88291,6 @@ services:
       - int-calcom-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/calcom/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/calcom/dbexport:/dbexport
@@ -88720,8 +88326,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -88744,8 +88348,6 @@ services:
 #      - int-calcom-net
 #      - dock-ext-net
 #   volumes:
-#      - /etc/localtime:/etc/localtime:ro
-#      - /etc/timezone:/etc/timezone:ro
 #      - /etc/ssl/certs:/etc/ssl/certs:ro
 #      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
 #      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -88953,8 +88555,6 @@ services:
       - int-rallly-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/rallly/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/rallly/dbexport:/dbexport
@@ -88990,8 +88590,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -89024,8 +88622,6 @@ services:
         wait \\\$MINIO_PID
       "
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -89186,8 +88782,6 @@ services:
       - int-rallly-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/rallly/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/rallly/dbexport:/dbexport
@@ -89223,8 +88817,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -89257,8 +88849,6 @@ services:
         wait \\\$MINIO_PID
       "
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -89383,8 +88973,6 @@ services:
       - int-easyappointments-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-easyappointments-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/easyappointments/dbexport:/dbexport
@@ -89421,8 +89009,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -90267,8 +89853,6 @@ services:
       - int-openproject-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/openproject/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/openproject/dbexport:/dbexport
@@ -90299,9 +89883,6 @@ services:
       - no-new-privileges:true
     networks:
       - int-openproject-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   openproject-web:
     image: $(getScriptImageByContainerName openproject-web)
@@ -90323,8 +89904,6 @@ services:
       - dock-ldap-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -90350,8 +89929,6 @@ services:
       - dock-ldap-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -90377,8 +89954,6 @@ services:
       - dock-ldap-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -90402,8 +89977,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -90436,8 +90009,6 @@ services:
 #       wait \\\$MINIO_PID
 #     "
 #    volumes:
-#      - /etc/localtime:/etc/localtime:ro
-#      - /etc/timezone:/etc/timezone:ro
 #      - /etc/ssl/certs:/etc/ssl/certs:ro
 #      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
 #      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -90456,8 +90027,6 @@ services:
       - int-openproject-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -90687,8 +90256,6 @@ services:
       - int-openproject-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/openproject/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/openproject/dbexport:/dbexport
@@ -90719,9 +90286,6 @@ services:
       - no-new-privileges:true
     networks:
       - int-openproject-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   openproject-web:
     image: mirror.gcr.io/openproject/openproject:16.6.2-slim
@@ -90742,8 +90306,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -90768,8 +90330,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -90794,8 +90354,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -90819,8 +90377,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -90853,8 +90409,6 @@ services:
 #       wait \\\$MINIO_PID
 #     "
 #    volumes:
-#      - /etc/localtime:/etc/localtime:ro
-#      - /etc/timezone:/etc/timezone:ro
 #      - /etc/ssl/certs:/etc/ssl/certs:ro
 #      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
 #      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -90917,8 +90471,6 @@ services:
       - int-openproject-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/openproject/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/openproject/dbexport:/dbexport
@@ -90949,9 +90501,6 @@ services:
       - no-new-privileges:true
     networks:
       - int-openproject-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   openproject-web:
     image: mirror.gcr.io/openproject/openproject:17.6.0-slim
@@ -90973,8 +90522,6 @@ services:
       - dock-ldap-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -91000,8 +90547,6 @@ services:
       - dock-ldap-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -91027,8 +90572,6 @@ services:
       - dock-ldap-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -91052,8 +90595,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -91086,8 +90627,6 @@ services:
 #       wait \\\$MINIO_PID
 #     "
 #    volumes:
-#      - /etc/localtime:/etc/localtime:ro
-#      - /etc/timezone:/etc/timezone:ro
 #      - /etc/ssl/certs:/etc/ssl/certs:ro
 #      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
 #      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -91106,8 +90645,6 @@ services:
       - int-openproject-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -91498,8 +91035,6 @@ services:
       - int-zammad-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/zammad/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/zammad/dbexport:/dbexport
@@ -91537,8 +91072,6 @@ services:
       - dock-ldap-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -91559,8 +91092,6 @@ services:
       - int-zammad-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -91582,8 +91113,6 @@ services:
       - int-zammad-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -91606,8 +91135,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -91630,8 +91157,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -91652,8 +91177,6 @@ services:
       - int-zammad-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -91670,9 +91193,6 @@ services:
     command: memcached -m 256M
     networks:
       - int-zammad-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   zammad-redis:
     image: $(getScriptImageByContainerName zammad-redis)
@@ -91685,9 +91205,6 @@ services:
       --appendonly no
     networks:
       - int-zammad-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 #  zammad-es:
 #    image: $(getScriptImageByContainerName zammad-es)
@@ -91701,8 +91218,6 @@ services:
 #    networks:
 #      - int-zammad-net
 #    volumes:
-#      - /etc/localtime:/etc/localtime:ro
-#      - /etc/timezone:/etc/timezone:ro
 #      - v-zammad-es:/usr/share/elasticsearch/data
 
 # If enabling minio, ensure to add this to environment variables:
@@ -91735,8 +91250,6 @@ services:
 #       wait \\\$MINIO_PID
 #     "
 #    volumes:
-#      - /etc/localtime:/etc/localtime:ro
-#      - /etc/timezone:/etc/timezone:ro
 #      - /etc/ssl/certs:/etc/ssl/certs:ro
 #      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
 #      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -91938,8 +91451,6 @@ services:
       - int-zammad-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/zammad/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/zammad/dbexport:/dbexport
@@ -91977,8 +91488,6 @@ services:
       - dock-ldap-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -91999,8 +91508,6 @@ services:
       - int-zammad-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -92022,8 +91529,6 @@ services:
       - int-zammad-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -92046,8 +91551,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -92070,8 +91573,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -92092,8 +91593,6 @@ services:
       - int-zammad-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -92110,9 +91609,6 @@ services:
     command: memcached -m 256M
     networks:
       - int-zammad-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   zammad-redis:
     image: mirror.gcr.io/redis:8.4.0-bookworm
@@ -92125,9 +91621,6 @@ services:
       --appendonly no
     networks:
       - int-zammad-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 #  zammad-es:
 #    image: mirror.gcr.io/elasticsearch:9.2.2
@@ -92141,8 +91634,6 @@ services:
 #    networks:
 #      - int-zammad-net
 #    volumes:
-#      - /etc/localtime:/etc/localtime:ro
-#      - /etc/timezone:/etc/timezone:ro
 #      - v-zammad-es:/usr/share/elasticsearch/data
 
 # If enabling minio, ensure to add this to environment variables:
@@ -92175,8 +91666,6 @@ services:
 #       wait \\\$MINIO_PID
 #     "
 #    volumes:
-#      - /etc/localtime:/etc/localtime:ro
-#      - /etc/timezone:/etc/timezone:ro
 #      - /etc/ssl/certs:/etc/ssl/certs:ro
 #      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
 #      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -92329,8 +91818,6 @@ services:
       - int-zulip-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/zulip/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/zulip/dbexport:/dbexport
@@ -92374,8 +91861,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/zulip/newentry.sh:/newentry.sh
       - \${PORTAINER_HSHQ_STACKS_DIR}/zulip/config:/data/settings/etc-zulip
@@ -92403,9 +91888,6 @@ services:
         exec memcached -S
     networks:
       - int-zulip-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   zulip-rabbitmq:
     image: $(getScriptImageByContainerName zulip-rabbitmq)
@@ -92417,8 +91899,6 @@ services:
     networks:
       - int-zulip-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-zulip-rabbitmq:/var/lib/rabbitmq:rw
 
   zulip-redis:
@@ -92432,9 +91912,6 @@ services:
       --appendonly no
     networks:
       - int-zulip-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-zulip-data:
@@ -93588,8 +93065,6 @@ services:
       - int-killbill-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-killbill-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/killbill/dbexport:/dbexport
@@ -93626,8 +93101,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -93647,8 +93120,6 @@ services:
       - int-killbill-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -93664,9 +93135,6 @@ services:
       --appendonly no
     networks:
       - int-killbill-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-killbill-db:
@@ -93847,8 +93315,6 @@ services:
       - int-invoiceshelf-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/invoiceshelf/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/invoiceshelf/dbexport:/dbexport
@@ -93885,8 +93351,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -93906,8 +93370,6 @@ services:
       - int-invoiceshelf-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -94202,8 +93664,6 @@ services:
       - int-invoiceshelf-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/invoiceshelf/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/invoiceshelf/dbexport:/dbexport
@@ -94240,8 +93700,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -94261,8 +93719,6 @@ services:
       - int-invoiceshelf-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -94438,8 +93894,6 @@ services:
       - int-invoiceninja-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-invoiceninja-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/invoiceninja/dbexport:/dbexport
@@ -94475,8 +93929,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -94501,8 +93953,6 @@ services:
       - int-invoiceninja-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -94521,9 +93971,6 @@ services:
       --appendonly no
     networks:
       - int-invoiceninja-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 #  To enable, set FILESYSTEM_DRIVER=s3 in environment. However,
 #  this feature is inop at the moment.
@@ -94555,8 +94002,6 @@ services:
 #       wait \\\$MINIO_PID
 #     "
 #    volumes:
-#      - /etc/localtime:/etc/localtime:ro
-#      - /etc/timezone:/etc/timezone:ro
 #      - /etc/ssl/certs:/etc/ssl/certs:ro
 #      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
 #      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -94795,8 +94240,6 @@ services:
       - int-invoiceninja-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-invoiceninja-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/invoiceninja/dbexport:/dbexport
@@ -94832,8 +94275,6 @@ services:
       - dock-proxy-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -94858,8 +94299,6 @@ services:
       - int-invoiceninja-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -94878,9 +94317,6 @@ services:
       --appendonly no
     networks:
       - int-invoiceninja-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 #  To enable, set FILESYSTEM_DRIVER=s3 in environment. However,
 #  this feature is inop at the moment.
@@ -94912,8 +94348,6 @@ services:
 #       wait \\\$MINIO_PID
 #     "
 #    volumes:
-#      - /etc/localtime:/etc/localtime:ro
-#      - /etc/timezone:/etc/timezone:ro
 #      - /etc/ssl/certs:/etc/ssl/certs:ro
 #      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
 #      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -95224,8 +94658,6 @@ services:
       - int-dolibarr-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-dolibarr-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/dolibarr/dbexport:/dbexport
@@ -95263,8 +94695,6 @@ services:
       - dock-ldap-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -95293,8 +94723,6 @@ services:
       - dock-ldap-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -95318,9 +94746,6 @@ services:
     networks:
       - int-dolibarr-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   dolibarr-mcp:
     image: $(getScriptImageByContainerName dolibarr-mcp)
@@ -95337,8 +94762,6 @@ services:
       - int-dolibarr-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -95410,8 +94833,6 @@ services:
       - int-dolibarr-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-dolibarr-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/dolibarr/dbexport:/dbexport
@@ -95448,8 +94869,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -95477,8 +94896,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -95502,9 +94919,6 @@ services:
     networks:
       - int-dolibarr-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   dolibarr-mcp:
     image: hshq/dolibarr-mcp:v1
@@ -95521,8 +94935,6 @@ services:
       - int-dolibarr-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -95541,9 +94953,6 @@ services:
     networks:
       - int-dolibarr-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-dolibarr-db:
@@ -95773,8 +95182,6 @@ services:
       - int-dolibarr-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-dolibarr-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/dolibarr/dbexport:/dbexport
@@ -95812,8 +95219,6 @@ services:
       - dock-ldap-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -95842,8 +95247,6 @@ services:
       - dock-ldap-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -95867,9 +95270,6 @@ services:
     networks:
       - int-dolibarr-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   dolibarr-mcp:
     image: ghcr.io/homeserverhq/dolibarr-mcp:v2
@@ -95886,8 +95286,6 @@ services:
       - int-dolibarr-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -96080,8 +95478,6 @@ services:
       - int-n8n-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/n8n/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/n8n/dbexport:/dbexport
@@ -96117,8 +95513,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -96142,8 +95536,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -96161,9 +95553,6 @@ services:
       --appendonly no
     networks:
       - int-n8n-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-n8n-data:
@@ -96395,8 +95784,6 @@ services:
       - int-automatisch-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/automatisch/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/automatisch/dbexport:/dbexport
@@ -96433,8 +95820,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -96457,8 +95842,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -96477,9 +95860,6 @@ services:
       --appendonly no
     networks:
       - int-automatisch-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-automatisch-storage:
@@ -96679,8 +96059,6 @@ services:
       - int-activepieces-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/activepieces/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/activepieces/dbexport:/dbexport
@@ -96718,8 +96096,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -96743,8 +96119,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -96763,9 +96137,6 @@ services:
       --appendonly no
     networks:
       - int-activepieces-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 networks:
   dock-proxy-net:
@@ -96923,8 +96294,6 @@ services:
       - int-activepieces-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/activepieces/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/activepieces/dbexport:/dbexport
@@ -96962,8 +96331,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -96987,8 +96354,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -97007,9 +96372,6 @@ services:
       --appendonly no
     networks:
       - int-activepieces-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 networks:
   dock-proxy-net:
@@ -97101,7 +96463,7 @@ function installBeszel()
   inner_block=$inner_block">>>>respond 404\n"
   inner_block=$inner_block">>}"
   updateCaddyBlocks $SUB_BESZEL_APP $MANAGETLS_BESZEL_APP "$is_integrate_hshq" $NETDEFAULT_BESZEL_APP "$inner_block"
-  insertSubAuthelia $SUB_BESZEL_APP.$HOMESERVER_DOMAIN ${LDAP_ADMIN_USER_GROUP_NAME}
+  insertSubAuthelia $SUB_BESZEL_APP.$HOMESERVER_DOMAIN bypass
   if ! [ "$is_integrate_hshq" = "false" ]; then
     insertEnableSvcAll beszel "$FMLNAME_BESZEL_APP" $USERTYPE_BESZEL_APP "https://$SUB_BESZEL_APP.$HOMESERVER_DOMAIN" "beszel.png" "$(getHeimdallOrderFromSub $SUB_BESZEL_APP $USERTYPE_BESZEL_APP)"
     restartAllCaddyContainers
@@ -97129,8 +96491,6 @@ services:
     ports:
       - 127.0.0.1:8090:8090
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -97147,8 +96507,6 @@ services:
       - no-new-privileges:true
     network_mode: host
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -97206,6 +96564,7 @@ function modFunBeszelUpdateKeyToken()
 
 function modFunBeszelUpdateAgentToken()
 {
+  set +e
   curTries=1
   maxTries=30
   is_success=false
@@ -97390,8 +96749,6 @@ services:
       - int-taiga-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/taiga/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/taiga/dbexport:/dbexport
@@ -97429,8 +96786,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -97453,8 +96808,6 @@ services:
     networks:
       - int-taiga-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -97472,8 +96825,6 @@ services:
     networks:
       - int-taiga-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -97491,8 +96842,6 @@ services:
       - int-taiga-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -97511,8 +96860,6 @@ services:
       - int-taiga-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -97528,8 +96875,6 @@ services:
     networks:
       - int-taiga-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -97546,8 +96891,6 @@ services:
     networks:
       - int-taiga-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -97568,8 +96911,6 @@ services:
       - int-taiga-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -97862,8 +97203,6 @@ services:
       - int-opensign-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-opensign-db:/data/db
       - v-opensign-dbexport:/dump
 
@@ -97882,8 +97221,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -97903,8 +97240,6 @@ services:
       - int-opensign-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -98097,8 +97432,6 @@ services:
       - int-docuseal-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/docuseal/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/docuseal/dbexport:/dbexport
@@ -98134,8 +97467,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -98380,8 +97711,6 @@ services:
       - int-controlr-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/controlr/db:/var/lib/postgresql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/controlr/dbexport:/dbexport
@@ -98418,8 +97747,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -98439,8 +97766,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -98627,8 +97952,6 @@ services:
       - int-akaunting-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-akaunting-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/akaunting/dbexport:/dbexport
@@ -98664,8 +97987,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -98860,8 +98181,6 @@ services:
       - int-axelor-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/axelor/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/axelor/dbexport:/dbexport
@@ -98897,8 +98216,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -98919,8 +98236,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -99096,8 +98411,6 @@ services:
     networks:
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -99240,8 +98553,6 @@ services:
       - dock-proxy-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -99442,8 +98753,6 @@ services:
       timeout: 10m
       retries: 120
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -99465,8 +98774,6 @@ services:
       - int-localai-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -99483,9 +98790,6 @@ services:
       - no-new-privileges:true
     networks:
       - int-localai-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
     environment:
       - SSH_USER=root
       - SSH_PASSWORD=$LOCALAI_SSHBOX_PASSWORD
@@ -99499,8 +98803,6 @@ services:
     networks:
       - int-localai-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/localai/dind:/var/lib/docker
     environment:
       - DOCKER_TLS_CERTDIR=""
@@ -99517,8 +98819,6 @@ services:
       - int-localai-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -99786,8 +99086,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -99968,8 +99266,6 @@ services:
       - int-langflow-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/langflow/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/langflow/dbexport:/dbexport
@@ -100006,8 +99302,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -100181,8 +99475,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -100324,8 +99616,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -100486,9 +99776,6 @@ services:
     networks:
       - int-firecrawl-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   firecrawl-playwright:
     image: $(getScriptImageByContainerName firecrawl-playwright)
@@ -100507,8 +99794,6 @@ services:
       - dock-aipriv-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -100535,8 +99820,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -100555,8 +99838,6 @@ services:
     networks:
       - int-firecrawl-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -100572,9 +99853,6 @@ services:
       --appendonly no
     networks:
       - int-firecrawl-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 networks:
   dock-proxy-net:
@@ -101016,8 +100294,6 @@ services:
       - int-librechat-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/librechat/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/librechat/dbexport:/dbexport
@@ -101051,8 +100327,6 @@ services:
       - int-librechat-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-librechat-mongodata:/data/db
       - v-librechat-mongoexport:/dump
 
@@ -101076,8 +100350,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -101099,8 +100371,6 @@ services:
     networks:
       - int-librechat-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -101121,8 +100391,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -101138,9 +100406,6 @@ services:
       --appendonly no
     networks:
       - int-librechat-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-librechat-mongodata:
@@ -101445,8 +100710,6 @@ services:
       retries: 3
       start_period: 40s
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -101463,8 +100726,6 @@ services:
     networks:
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -101652,8 +100913,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -101904,8 +101163,6 @@ services:
       - int-openwebui-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/openwebui/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/openwebui/dbexport:/dbexport
@@ -101939,8 +101196,6 @@ services:
       - dock-dbs-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -101962,8 +101217,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -101981,8 +101234,6 @@ services:
       - dock-aipriv-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -102002,8 +101253,6 @@ services:
       - dock-aipriv-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -102021,8 +101270,6 @@ services:
 #      - int-openwebui-net
 #      - dock-aipriv-net
 #    volumes:
-#      - /etc/localtime:/etc/localtime:ro
-#      - /etc/timezone:/etc/timezone:ro
 #      - /etc/ssl/certs:/etc/ssl/certs:ro
 #      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
 #      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -102040,8 +101287,6 @@ services:
       - int-openwebui-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -102058,9 +101303,6 @@ services:
     networks:
       - int-openwebui-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-openwebui-openterminal:
@@ -102313,8 +101555,6 @@ services:
       - int-openwebui-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/openwebui/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/openwebui/dbexport:/dbexport
@@ -102348,8 +101588,6 @@ services:
       - dock-dbs-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -102371,8 +101609,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -102389,8 +101625,6 @@ services:
       - int-openwebui-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -102410,8 +101644,6 @@ services:
       - dock-aipriv-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -102429,8 +101661,6 @@ services:
       - int-openwebui-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -102448,8 +101678,6 @@ services:
       - int-openwebui-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -102466,9 +101694,6 @@ services:
     networks:
       - int-openwebui-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-openwebui-openterminal:
@@ -102861,8 +102086,6 @@ services:
       - int-openwebui-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/openwebui/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/openwebui/dbexport:/dbexport
@@ -102896,8 +102119,6 @@ services:
       - dock-dbs-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -102919,8 +102140,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -102937,8 +102156,6 @@ services:
       - int-openwebui-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -102958,8 +102175,6 @@ services:
       - dock-aipriv-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -102977,8 +102192,6 @@ services:
       - int-openwebui-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -102995,9 +102208,6 @@ services:
     networks:
       - int-openwebui-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-openwebui-openterminal:
@@ -103138,8 +102348,6 @@ services:
       - int-khoj-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/khoj/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/khoj/dbexport:/dbexport
@@ -103175,8 +102383,6 @@ services:
       - dock-aipriv-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -103198,8 +102404,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -103224,8 +102428,6 @@ services:
     volumes:
       # Not sure about this. User can enable if they want.
       #- /var/run/docker.sock:/var/run/docker.sock
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -103416,8 +102618,6 @@ services:
       - int-lobechat-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/lobechat/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/lobechat/dbexport:/dbexport
@@ -103462,8 +102662,6 @@ services:
         wait \\\$LOBE_PID
       "
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -103479,9 +102677,6 @@ services:
       --appendonly no
     networks:
       - int-lobechat-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   lobechat-minio:
     image: $(getScriptImageByContainerName lobechat-minio)
@@ -103507,8 +102702,6 @@ services:
         wait \\\$MINIO_PID
       "
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/lobechat/minio:/data:/data
 
 networks:
@@ -103696,8 +102889,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -104215,8 +103406,6 @@ services:
       - int-ragflow-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-ragflow-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMariaDB.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/ragflow/dbexport:/dbexport
@@ -104257,8 +103446,6 @@ services:
       - int-ragflow-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-ragflow-infinity:/var/infinity
       - \${PORTAINER_HSHQ_STACKS_DIR}/ragflow/misc/infinity_conf.toml:/infinity_conf.toml
 
@@ -104285,8 +103472,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -104317,8 +103502,6 @@ services:
       - int-ragflow-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/ragflow/rustfs:/data
 
   ragflow-kvrocks:
@@ -104345,8 +103528,6 @@ services:
     networks:
       - int-ragflow-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-ragflow-kvrocks:/var/lib/kvrocks
     healthcheck:
       test: ["CMD-SHELL", "redis-cli -a \"\$\$REDIS_PASSWORD\" ping | grep -q PONG"]
@@ -104366,8 +103547,6 @@ services:
     networks:
       - int-ragflow-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-ragflow-nats:/data
     healthcheck:
       test: ["CMD", "nats-server", "--health-check"]
@@ -105093,8 +104272,6 @@ services:
       - int-ragflow-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-ragflow-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMariaDB.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/ragflow/dbexport:/dbexport
@@ -105135,8 +104312,6 @@ services:
       - int-ragflow-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-ragflow-infinity:/var/infinity
       - \${PORTAINER_HSHQ_STACKS_DIR}/ragflow/misc/infinity_conf.toml:/infinity_conf.toml
 
@@ -105163,8 +104338,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -105209,8 +104382,6 @@ services:
       - int-ragflow-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/ragflow/minio:/data
 
   ragflow-redis:
@@ -105226,9 +104397,6 @@ services:
       --maxmemory-policy allkeys-lru
     networks:
       - int-ragflow-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-ragflow-config:
@@ -105358,8 +104526,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -105535,8 +104701,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -105731,8 +104895,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -105748,9 +104910,6 @@ services:
       --appendonly no
     networks:
       - int-docling-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 networks:
   dock-proxy-net:
@@ -106065,8 +105224,6 @@ services:
                -c 'statement_timeout=0'
                -c 'idle_in_transaction_session_timeout=0'
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/dify/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/dify/dbexport:/dbexport
@@ -106115,8 +105272,6 @@ services:
       - dock-dbs-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -106140,8 +105295,6 @@ services:
         "cp /docker-entrypoint-mount.sh /docker-entrypoint.sh && sed -i 's/\r\$\$//' /docker-entrypoint.sh && chmod +x /docker-entrypoint.sh && /docker-entrypoint.sh",
       ]
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -106175,8 +105328,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -106205,8 +105356,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -106237,8 +105386,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -106265,8 +105412,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -106306,8 +105451,6 @@ services:
     networks:
       - int-dify-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -106344,8 +105487,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -106387,9 +105528,6 @@ services:
       --appendonly no
     networks:
       - int-dify-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   dify-nginx:
     image: $(getScriptImageByContainerName dify-nginx)
@@ -106414,8 +105552,6 @@ services:
       - int-dify-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -106452,8 +105588,6 @@ services:
 #        wait \\\$MINIO_PID
 #      "
 #    volumes:
-#      - /etc/localtime:/etc/localtime:ro
-#      - /etc/timezone:/etc/timezone:ro
 #      - /etc/ssl/certs:/etc/ssl/certs:ro
 #      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
 #      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -107436,6 +106570,8 @@ function outputDBsList()
 "Cognee" postgres cognee-db $COGNEE_DATABASE_NAME $COGNEE_DATABASE_READONLYUSER $COGNEE_DATABASE_READONLYUSER_PASSWORD
 "LightRAG" postgres lightrag-db $LIGHTRAG_DATABASE_NAME $LIGHTRAG_DATABASE_READONLYUSER $LIGHTRAG_DATABASE_READONLYUSER_PASSWORD
 "mdCollab" postgres mdcollab-db $MDCOLLAB_DATABASE_NAME $MDCOLLAB_DATABASE_READONLYUSER $MDCOLLAB_DATABASE_READONLYUSER_PASSWORD
+"SecretSanta" postgres secretsanta-db $SECRETSANTA_DATABASE_NAME $SECRETSANTA_DATABASE_READONLYUSER $SECRETSANTA_DATABASE_READONLYUSER_PASSWORD
+"CalDiy" postgres caldiy-db $CALDIY_DATABASE_NAME $CALDIY_DATABASE_READONLYUSER $CALDIY_DATABASE_READONLYUSER_PASSWORD
 #ADD_NEW_AISTACK_DB_IMPORT_HERE
 EOFAS
 }
@@ -107460,8 +106596,6 @@ services:
       - int-mindsdb-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mindsdb/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mindsdb/dbexport:/dbexport
@@ -107500,8 +106634,6 @@ services:
       - dock-aipriv-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -107523,8 +106655,6 @@ services:
     networks:
       - int-mindsdb-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-mindsdb-redis:/data
 
 volumes:
@@ -107781,8 +106911,6 @@ services:
       - int-watercrawl-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/watercrawl/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/watercrawl/dbexport:/dbexport
@@ -107820,8 +106948,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -107843,8 +106969,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -107866,8 +106990,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -107888,8 +107010,6 @@ services:
       - dock-aipriv-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -107914,8 +107034,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -107937,8 +107055,6 @@ services:
       - int-watercrawl-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -107957,8 +107073,6 @@ services:
     networks:
       - int-watercrawl-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -107975,9 +107089,6 @@ services:
       --appendonly no
     networks:
       - int-watercrawl-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   watercrawl-mcp:
     image: $(getScriptImageByContainerName watercrawl-mcp)
@@ -107995,8 +107106,6 @@ services:
       - dock-aipriv-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -108312,8 +107421,6 @@ services:
       - int-flowise-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/flowise/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/flowise/dbexport:/dbexport
@@ -108353,8 +107460,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -108385,8 +107490,6 @@ services:
         retries: 5
         start_period: 30s
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -108403,9 +107506,6 @@ services:
       --appendonly no
     networks:
       - int-flowise-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   flowise-minio:
     image: $(getScriptImageByContainerName flowise-minio)
@@ -108432,8 +107532,6 @@ services:
         wait \\\$MINIO_PID
       "
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -108674,8 +107772,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -108834,8 +107930,6 @@ services:
       - int-nocodb-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/nocodb/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/nocodb/dbexport:/dbexport
@@ -108871,8 +107965,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -108889,9 +107981,6 @@ services:
       --appendonly no
     networks:
       - int-nocodb-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   nocodb-minio:
     image: $(getScriptImageByContainerName nocodb-minio)
@@ -108921,8 +108010,6 @@ services:
         wait \\\$MINIO_PID
       "
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -109141,8 +108228,6 @@ services:
       - int-ente-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/ente/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/ente/dbexport:/dbexport
@@ -109178,8 +108263,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -109200,8 +108283,6 @@ services:
       - int-ente-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -109234,8 +108315,6 @@ services:
         wait \\\$MINIO_PID
       "
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -109562,8 +108641,6 @@ services:
       timeout: 5s
       retries: 10
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/morphic/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/morphic/dbexport:/dbexport
@@ -109619,8 +108696,6 @@ services:
       interval: 5s
       retries: 3
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -109653,8 +108728,6 @@ services:
       interval: 5s
       retries: 3
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -109673,8 +108746,6 @@ services:
       - int-morphic-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -109711,8 +108782,6 @@ services:
       interval: 5s
       retries: 3
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -109738,8 +108807,6 @@ services:
       - int-morphic-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -109770,8 +108837,6 @@ services:
       interval: 5s
       retries: 3
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -109810,8 +108875,6 @@ services:
       interval: 5s
       retries: 3
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -109842,8 +108905,6 @@ services:
       interval: 5s
       retries: 3
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -109866,8 +108927,6 @@ services:
       - int-morphic-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -109893,8 +108952,6 @@ services:
       - int-morphic-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -109925,8 +108982,6 @@ services:
       interval: 5s
       retries: 10
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -109968,8 +109023,6 @@ services:
         "/app/bin/migrate && /app/bin/supavisor eval \"\$\$(cat /etc/pooler/pooler.exs)\" && /app/bin/server"
       ]
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -109996,8 +109049,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -110014,8 +109065,6 @@ services:
     networks:
       - int-morphic-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-morphic-redis:/data
 
 volumes:
@@ -111314,8 +110363,6 @@ services:
     networks:
       - int-opennotebook-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -111353,8 +110400,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -111372,8 +110417,6 @@ services:
       - int-opennotebook-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -111490,8 +110533,6 @@ services:
     networks:
       - int-opennotebook-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -111511,8 +110552,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -111530,8 +110569,6 @@ services:
       - int-opennotebook-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -111599,8 +110636,6 @@ services:
     networks:
       - int-opennotebook-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -111638,8 +110673,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -111657,8 +110690,6 @@ services:
       - int-opennotebook-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -111781,8 +110812,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/appsmith/data:/appsmith-stacks
@@ -111912,8 +110941,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -112105,8 +111132,6 @@ services:
       - int-docsgpt-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-docsgpt-db:/data/db
       - v-docsgpt-dbexport:/dump
 
@@ -112126,8 +111151,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -112149,8 +111172,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -112175,8 +111196,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -112195,9 +111214,6 @@ services:
       --appendonly no
     networks:
       - int-docsgpt-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-docsgpt-db:
@@ -112435,8 +111451,6 @@ services:
       - int-memos-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/memos/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/memos/dbexport:/dbexport
@@ -112472,8 +111486,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -112675,8 +111687,6 @@ services:
       - dock-proxy-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -112868,8 +111878,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -113031,8 +112039,6 @@ services:
       - int-speakr-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/speakr/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/speakr/dbexport:/dbexport
@@ -113069,8 +112075,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -113309,8 +112313,6 @@ services:
       - int-speakr-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/speakr/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/speakr/dbexport:/dbexport
@@ -113347,8 +112349,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -113374,8 +112374,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -113431,8 +112429,6 @@ services:
       - int-speakr-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/speakr/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/speakr/dbexport:/dbexport
@@ -113469,8 +112465,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -113496,8 +112490,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -113555,8 +112547,6 @@ services:
       - int-speakr-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/speakr/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/speakr/dbexport:/dbexport
@@ -113593,8 +112583,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -113849,8 +112837,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -113875,8 +112861,6 @@ services:
       - dock-aipriv-net
       - dock-ailimit-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -114218,13 +113202,12 @@ services:
     deploy:
       resources:
         limits:
-          memory: 96G
+          memory: 64G
+    memswap_limit: 64G
     networks:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -114347,8 +113330,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -114498,8 +113479,6 @@ services:
       - int-monica-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-monica-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/monica/dbexport:/dbexport
@@ -114537,8 +113516,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -114562,8 +113539,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -114587,8 +113562,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -114605,8 +113578,6 @@ services:
     networks:
       - int-monica-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -114626,8 +113597,6 @@ services:
       - int-monica-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -114644,9 +113613,6 @@ services:
       --appendonly no
     networks:
       - int-monica-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-monica-db:
@@ -114895,8 +113861,6 @@ services:
       - int-affine-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/affine/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/affine/dbexport:/dbexport
@@ -114936,8 +113900,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -114961,8 +113923,6 @@ services:
       - int-affine-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -114988,8 +113948,6 @@ services:
     networks:
       - int-affine-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -115006,9 +113964,6 @@ services:
       --appendonly no
     networks:
       - int-affine-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 networks:
   dock-aipriv-net:
@@ -115262,8 +114217,6 @@ services:
       - int-joplin-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/joplin/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/joplin/dbexport:/dbexport
@@ -115302,8 +114255,6 @@ services:
       - dock-aipriv-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -115322,8 +114273,6 @@ services:
       - int-joplin-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/joplin/transcribe/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/joplin/transcribe/dbexport:/dbexport
@@ -115363,8 +114312,6 @@ services:
       - dock-proxy-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -115587,8 +114534,6 @@ services:
       - int-superset-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/superset/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/superset/dbexport:/dbexport
@@ -115630,8 +114575,6 @@ services:
       - dock-aipriv-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -115655,8 +114598,6 @@ services:
       - int-superset-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -115688,8 +114629,6 @@ services:
           "celery -A superset.tasks.celery_app:app inspect ping -d celery@\$\$HOSTNAME",
         ]
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -115717,8 +114656,6 @@ services:
     healthcheck:
       disable: true
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -115738,8 +114675,6 @@ services:
     networks:
       - int-superset-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -115761,8 +114696,6 @@ services:
       - int-superset-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -115779,9 +114712,6 @@ services:
       --appendonly no
     networks:
       - int-superset-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-superset-home:
@@ -116611,8 +115541,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -116715,8 +115643,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -116893,8 +115819,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -117168,8 +116092,6 @@ services:
       - int-litellm-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/litellm/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/litellm/dbexport:/dbexport
@@ -117213,8 +116135,6 @@ services:
       - dock-aipriv-net
       - dock-ailimit-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -117231,9 +116151,6 @@ services:
       --appendonly no
     networks:
       - int-litellm-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 networks:
   dock-proxy-net:
@@ -117291,6 +116208,7 @@ litellm_settings:
     password: os.environ/LITELLM_REDIS_PASSWORD
     port: os.environ/REDIS_PORT
     supported_call_types: []
+  ssl_verify: /etc/ssl/certs/ca-certificates.crt
 router_settings:
   routing_strategy: usage-based-routing-v2
   redis_host: os.environ/REDIS_HOST
@@ -117335,6 +116253,8 @@ UI_USERNAME=$LITELLM_ADMIN_USERNAME
 UI_PASSWORD=$LITELLM_ADMIN_PASSWORD
 OLLAMA_API_BASE=http://ollama-server:11434
 LITELLM_LOCAL_MODEL_COST_MAP=True
+LLM_MODELS_BASE=http://changeme:80/v1
+LLM_MODELS_API_KEY=abcd
 EOFMT
 }
 
@@ -117749,8 +116669,6 @@ services:
       - int-langfuse-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/langfuse/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/langfuse/dbexport:/dbexport
@@ -117789,8 +116707,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -117813,8 +116729,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -117839,8 +116753,6 @@ services:
       retries: 10
       start_period: 10s
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -117876,8 +116788,6 @@ services:
         wait \\\$MINIO_PID
       "
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -117895,9 +116805,6 @@ services:
       --maxmemory-policy noeviction
     networks:
       - int-langfuse-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-langfuse-clickhouse-data:
@@ -118233,8 +117140,6 @@ services:
       - int-skyvern-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/skyvern/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/skyvern/dbexport:/dbexport
@@ -118270,8 +117175,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -118296,8 +117199,6 @@ services:
       - int-skyvern-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -118491,8 +117392,6 @@ services:
       - int-wger-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/wger/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/wger/dbexport:/dbexport
@@ -118528,8 +117427,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -118552,8 +117449,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -118575,8 +117470,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -118596,8 +117489,6 @@ services:
       - int-wger-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -118616,9 +117507,6 @@ services:
       --appendonly no
     networks:
       - int-wger-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-wger-static:
@@ -118971,8 +117859,6 @@ services:
       - int-workoutcool-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/workoutcool/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/workoutcool/dbexport:/dbexport
@@ -119008,8 +117894,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -119250,8 +118134,6 @@ services:
       - dock-dbs-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -119273,8 +118155,6 @@ services:
       - dock-proxy-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -119292,8 +118172,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -119317,8 +118195,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -119335,8 +118211,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -119562,8 +118436,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -119764,8 +118636,6 @@ services:
     # Useful, but very dangerous too. Proceed with caution.
     volumes:
       #- /var/run/docker.sock:/var/run/docker.sock
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -119791,8 +118661,6 @@ services:
       "--allowed-hosts", "*"
     ]
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -120159,8 +119027,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -120311,8 +119177,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -120332,8 +119196,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -120354,8 +119216,6 @@ services:
       - dock-internalmail-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -120373,9 +119233,6 @@ services:
     networks:
       - dock-dbs-net
       - int-emailclassifierai-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-emailclassifierai-data:
@@ -120614,8 +119471,6 @@ services:
           memory: 4G
           cpus: 4
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -120640,8 +119495,6 @@ services:
       - dock-proxy-net
       - dock-ailimit-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -120662,8 +119515,6 @@ services:
       - int-hermes-agent-net
       - dock-ailimit-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -120683,8 +119534,6 @@ services:
 #      - int-hermes-agent-net
 #      - dock-ext-net
 #    volumes:
-#      - /etc/localtime:/etc/localtime:ro
-#      - /etc/timezone:/etc/timezone:ro
 #      - /etc/ssl/certs:/etc/ssl/certs:ro
 #      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
 #      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -120702,8 +119551,6 @@ services:
       - dock-proxy-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -120998,8 +119845,6 @@ services:
       - int-autokb-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/autokb/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/autokb/dbexport:/dbexport
@@ -121034,8 +119879,6 @@ services:
       - dock-internalmail-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -121061,8 +119904,6 @@ services:
       - dock-internalmail-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -121086,8 +119927,6 @@ services:
       - int-autokb-net
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -121107,8 +119946,6 @@ services:
       - int-autokb-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-autokb-logs:/logs
 
   autokb-redis:
@@ -121124,9 +119961,6 @@ services:
     networks:
       - int-autokb-net
       - dock-dbs-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-autokb-plugins:
@@ -121231,7 +120065,7 @@ function performAutoKBInstallIntegrations()
   akbRes="$(docker exec autokb-web curl -sS -X POST \
     -H "Authorization: Bearer $AUTOKB_API_KEY" \
     -H "Content-Type: application/json" \
-    --data "{\"name\":\"HSHQSuperAdmin-Paperless-Source\",\"cron\":\"*/15 * * * * \",\"config\":{\"document_filter\":\"storage_path__id=3&owner__id=$paperless_user_id&tags__id__in=$PAPERLESS_KNOWLEDGEBASE_TAG_ID\",\"paperless_url\":\"http://paperless-app:8000\",\"paperless_token\":\"$PAPERLESS_API_TOKEN\",\"docling_url\":\"http://docling-app:5001\",\"docling_api_key\":\"$DOCLING_API_KEY\",\"chunking_enabled\":false,\"processing_mode\":\"Paperless Content\"}}" \
+    --data "{\"name\":\"HSHQSuperAdmin-Paperless-Source\",\"cron\":\"*/15 * * * * \",\"config\":{\"document_filter\":\"storage_path__id=3&owner__id=$paperless_user_id&tags__id__in=$PAPERLESS_KNOWLEDGEBASE_TAG_ID\",\"paperless_url\":\"http://paperless-app:8000\",\"paperless_token\":\"$PAPERLESS_API_TOKEN\",\"docling_url\":\"http://docling-app:5001\",\"docling_api_key\":\"$DOCLING_API_KEY\",\"chunking_enabled\":false,\"processing_mode\":\"Raw PDF\"}}" \
     -w $'\n%{http_code}' \
     "http://autokb-web:80/api/subscriptions/ePaperlessDoclingPlugin")"
   akbCode="${akbRes##*$'\n'}"
@@ -121334,7 +120168,7 @@ function addSharedPipelinesAutoKB()
   akbRes="$(docker exec autokb-web curl -sS -X POST \
     -H "Authorization: Bearer $AUTOKB_API_KEY" \
     -H "Content-Type: application/json" \
-    --data "{\"name\":\"Shared-Paperless-Source\",\"cron\":\"*/15 * * * * \",\"config\":{\"document_filter\":\"storage_path__id=2&tags__id__in=$PAPERLESS_KNOWLEDGEBASE_TAG_ID\",\"paperless_url\":\"http://paperless-app:8000\",\"paperless_token\":\"$PAPERLESS_API_TOKEN\",\"docling_url\":\"http://docling-app:5001\",\"docling_api_key\":\"$DOCLING_API_KEY\",\"chunking_enabled\":false,\"processing_mode\":\"Paperless Content\"}}" \
+    --data "{\"name\":\"Shared-Paperless-Source\",\"cron\":\"*/15 * * * * \",\"config\":{\"document_filter\":\"storage_path__id=2&tags__id__in=$PAPERLESS_KNOWLEDGEBASE_TAG_ID\",\"paperless_url\":\"http://paperless-app:8000\",\"paperless_token\":\"$PAPERLESS_API_TOKEN\",\"docling_url\":\"http://docling-app:5001\",\"docling_api_key\":\"$DOCLING_API_KEY\",\"chunking_enabled\":false,\"processing_mode\":\"Raw PDF\"}}" \
     -w $'\n%{http_code}' \
     "http://autokb-web:80/api/subscriptions/ePaperlessDoclingPlugin")"
   akbCode="${akbRes##*$'\n'}"
@@ -121550,8 +120384,6 @@ services:
       - int-suitecrm-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - v-suitecrm-db:/var/lib/mysql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/suitecrm/dbexport:/dbexport
@@ -121590,8 +120422,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -121622,8 +120452,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -121654,8 +120482,6 @@ services:
       - dock-internalmail-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -121684,8 +120510,6 @@ services:
       - int-suitecrm-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -121704,9 +120528,6 @@ services:
     networks:
       - int-suitecrm-net
       - dock-aipriv-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
   suitecrm-redis:
     image: $(getScriptImageByContainerName suitecrm-redis)
@@ -121721,9 +120542,6 @@ services:
     networks:
       - dock-dbs-net
       - int-suitecrm-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-suitecrm-db:
@@ -122219,8 +121037,6 @@ services:
       - int-hedgedoc-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/hedgedoc/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/hedgedoc/dbexport:/dbexport
@@ -122255,8 +121071,6 @@ services:
       - dock-proxy-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -122275,8 +121089,6 @@ services:
       - dock-proxy-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -122294,8 +121106,6 @@ services:
       - int-hedgedoc-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -122494,8 +121304,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -122514,8 +121322,6 @@ services:
       - int-presenton-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -122693,8 +121499,6 @@ services:
       - int-basicmemory-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/basicmemory/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/basicmemory/dbexport:/dbexport
@@ -122731,8 +121535,6 @@ services:
       - dock-proxy-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -122942,8 +121744,6 @@ services:
       - int-cognee-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/cognee/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/cognee/dbexport:/dbexport
@@ -122990,8 +121790,6 @@ services:
           cpus: "4.0"
           memory: 8GB
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -123010,8 +121808,6 @@ services:
       - int-cognee-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -123036,8 +121832,6 @@ services:
           cpus: "2.0"
           memory: 4GB
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -123057,9 +121851,6 @@ services:
     networks:
       - dock-dbs-net
       - int-cognee-net
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
 
 volumes:
   v-cognee-data:
@@ -123318,8 +122109,6 @@ services:
       - int-lightrag-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/lightrag/db:/var/lib/postgresql
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/lightrag/dbexport:/dbexport
@@ -123357,8 +122146,6 @@ services:
       - dock-proxy-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -123381,8 +122168,6 @@ services:
       - dock-proxy-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -123399,8 +122184,6 @@ services:
     networks:
       - int-lightrag-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -123614,8 +122397,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -123871,8 +122652,6 @@ services:
       - SYS_NICE
     entrypoint: ["/entrypoint.sh"]
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -123893,8 +122672,6 @@ services:
     networks:
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -123925,6 +122702,7 @@ EOFMT
 TZ=\${PORTAINER_TZ}
 PUID=$USERID
 PGID=$GROUPID
+SURICATA_OPTIONS="--set stream.memcap=1gb --set stream.reassembly.memcap=1gb --set threading.detect-thread-ratio=0.5"
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/suricata/entrypoint.sh
 #!/bin/bash
@@ -123941,9 +122719,23 @@ for i in /sys/class/net/*; do
   args+=(-i "\$n")
 done
 
-exec /usr/bin/suricata "\${args[@]}" "\$@"
+exec /usr/bin/suricata "\${args[@]}" \${SURICATA_OPTIONS:-} "\$@"
 EOFMT
   chmod 755 $HSHQ_STACKS_DIR/suricata/entrypoint.sh
+  sudo tee /etc/logrotate.d/suricata >/dev/null <<EOFSC
+/var/log/suricata/*.log /var/log/suricata/*.json {
+    daily
+    rotate 7
+    compress
+    delaycompress
+    missingok
+    notifempty
+    sharedscripts
+    postrotate
+        docker exec suricata-app suricatasc -c reopen-log-files >/dev/null 2>&1 || true
+    endscript
+}
+EOFSC
 }
 
 function performUpdateSuricata()
@@ -124079,8 +122871,6 @@ services:
       - dock-internalmail-net
       - int-crowdsec-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -124113,8 +122903,6 @@ services:
       - dock-internalmail-net
       - int-crowdsec-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -124259,7 +123047,7 @@ EOFMT
 # out-of-band set, but here it runs in the IN-BAND band with the anomaly
 # threshold lowered to 1 by hshq/crs-alert. A single match therefore
 # blocks the request (HTTP 403), and the enforce profiles turn the
-# resulting "WAF block" alert into a 168h ban.
+# resulting "WAF block" alert into a 90d ban.
 #
 # The out-of-band engine is intentionally EMPTY: keeping the same rules
 # there too would emit a second, non-banning "WAF out-of-band match" alert
@@ -124336,14 +123124,21 @@ EOFMT
 # Selected by the compose bind mount:
 #   .../modes/\${WAF_MODE:-monitor}/profiles.yaml -> the path above
 #
-# INVARIANT: anything that emails in monitor mode must ban here. Because
-# the enforce rule set runs entirely in-band (see hshq-appsec.yaml), every
-# AppSec match is a "WAF block" alert, which appsec_block_ban turns into a
-# 168h ban + email_action. Behavioural scenarios (Remediation true) are
-# banned by the default_*_remediation profiles.
+# INVARIANT: anything that emails in monitor mode must ban here, with ONE
+# deliberate exception: relay_alert_no_ban. That profile alerts on events
+# attributed to the reverse-proxy relay IP ($RELAYSERVER_WG_SV_IP) but creates
+# no decision, so a false positive or a compromised relay cannot take down all
+# ingress. Everything else that emails in monitor mode is expected to ban
+# here. Because the enforce rule set runs entirely in-band (see
+# hshq-appsec.yaml), every AppSec match is a "WAF block" alert, which
+# appsec_block_ban turns into a 90d ban + email_action. Behavioural
+# scenarios (Remediation true) are banned by the default_*_remediation
+# profiles.
 #
 # There is deliberately NO appsec_alert profile: in enforce mode there are
-# no out-of-band alerts, so the email-without-ban path does not exist.
+# no out-of-band alerts, so the email-without-ban path does not exist
+# except for relay_alert_no_ban above, which exists specifically to avoid
+# banning the relay.
 #
 # appsec_scenario_suppress stops the aggregated appsec scenarios
 # (appsec-vpatch / appsec-native, which are only produced by in-band
@@ -124357,12 +123152,13 @@ EOFMT
 #
 # The non-banning counterpart is modes/monitor/profiles.yaml.
 # =====================================================================
+#INSERT_RS_IP_BYPASS_HERE
 name: appsec_block_ban
 filters:
   - Alert.Message startsWith "WAF block" && Alert.GetScope() == "Ip"
 decisions:
   - type: ban
-    duration: 168h
+    duration: 90d
 notifications:
   - email_action
   - baseline_file
@@ -124380,7 +123176,7 @@ filters:
   - Alert.Remediation == true && Alert.GetScope() == "Ip"
 decisions:
   - type: ban
-    duration: 168h
+    duration: 90d
 notifications:
   - email_action
   - baseline_file
@@ -124393,7 +123189,7 @@ filters:
   - Alert.Remediation == true && Alert.GetScope() == "Range"
 decisions:
   - type: ban
-    duration: 168h
+    duration: 90d
 notifications:
   - email_action
   - baseline_file
@@ -124432,7 +123228,7 @@ EOFMT
 
 SecAction "id:900001,phase:1,pass,nolog,t:none,setvar:'tx.allowed_methods=GET HEAD POST OPTIONS PUT PATCH DELETE PROPFIND PROPPATCH MKCOL COPY MOVE LOCK UNLOCK REPORT SEARCH'"
 
-SecAction "id:900002,phase:1,pass,nolog,t:none,setvar:'tx.allowed_request_content_type=|application/x-www-form-urlencoded| |multipart/form-data| |multipart/related| |multipart/byteranges| |text/xml| |application/xml| |application/soap+xml| |application/json| |application/cloudevents+json| |application/cloudevents-batch+json| |text/plain| |application/octet-stream| |application/offset+octet-stream| |application/dns-message| |application/x-protobuf| |application/grpc| |application/grpc+proto| |application/grpc-web| |application/grpc-web+proto| |application/grpc-web-text| |application/x-ndjson| |application/ndjson| |application/activity+json| |application/ld+json| |application/x-git-upload-pack-request| |application/x-git-receive-pack-request| |application/x-git-upload-pack-result| |application/x-git-receive-pack-result| |application/vnd.git-lfs+json| |application/pdf| |application/graphql| |application/graphql-response+json| |application/csp-report| |application/reports+json| |text/event-stream| |image/jpeg| |image/png| |image/webp| |image/gif| |image/svg+xml| |image/avif| |image/bmp| |image/tiff|'"
+SecAction "id:900002,phase:1,pass,nolog,t:none,setvar:'tx.allowed_request_content_type=|application/x-www-form-urlencoded| |multipart/form-data| |multipart/related| |multipart/byteranges| |text/xml| |application/xml| |application/soap+xml| |application/json| |application/cloudevents+json| |application/cloudevents-batch+json| |text/plain| |text/calendar| |application/octet-stream| |application/offset+octet-stream| |application/dns-message| |application/x-protobuf| |application/grpc| |application/grpc+proto| |application/grpc-web| |application/grpc-web+proto| |application/grpc-web-text| |application/x-ndjson| |application/ndjson| |application/activity+json| |application/ld+json| |application/x-git-upload-pack-request| |application/x-git-receive-pack-request| |application/x-git-upload-pack-result| |application/x-git-receive-pack-result| |application/vnd.git-lfs+json| |application/pdf| |application/graphql| |application/graphql-response+json| |application/csp-report| |application/reports+json| |text/event-stream| |image/jpeg| |image/png| |image/webp| |image/gif| |image/svg+xml| |image/avif| |image/bmp| |image/tiff|'"
 
 SecRule ARGS "@rx ^data:" "id:900010,phase:2,pass,nolog,ctl:ruleRemoveById=932235,ctl:ruleRemoveById=934170,ctl:ruleRemoveById=941100,ctl:ruleRemoveById=941130,ctl:ruleRemoveById=941170"
 
@@ -124476,7 +123272,9 @@ SecRule SERVER_NAME "@rx ^($SUB_EXCALIDRAW_WEB|$SUB_EXCALIDRAW_AI)\." "id:910150
 
 SecRule SERVER_NAME "@rx ^($SUB_INSANELYFASTWHISPER_API|$SUB_INSANELYFASTWHISPER_APP)\." "id:9101600,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:/^json\.data\./"
 
-SecRule SERVER_NAME "@rx ^$SUB_LITELLM_APP\." "id:9101700,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:json.litellm_params.api_base"
+SecRule SERVER_NAME "@rx ^$SUB_LITELLM_APP\." "id:9101700,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:json.litellm_params.api_base,ctl:ruleRemoveTargetById=932260;ARGS:/^json\.object_permission\.mcp_tool_permissions\./"
+
+SecRule SERVER_NAME "@rx ^$SUB_LITELLM_APP\." "id:9101701,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
 
 SecRule SERVER_NAME "@rx ^($SUB_WHITEBOARDRT_WEB|$SUB_WHITEBOARDRT_AGENT)\." "id:9101800,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
 
@@ -124489,7 +123287,20 @@ SecRule SERVER_NAME "@rx ^$SUB_RAGFLOW\." "id:9102002,phase:1,pass,nolog,ctl:rul
 SecRule SERVER_NAME "@rx ^$SUB_SQLPAD\." "id:9102003,phase:1,pass,nolog,ctl:ruleRemoveTargetById=942100;ARGS:json.batchText,ctl:ruleRemoveTargetById=933120;ARGS:json.batchText"
 
 SecRule SERVER_NAME "@rx ^$SUB_MAILU\." "id:9102005,phase:1,pass,nolog,t:none,chain"
-    SecRule REQUEST_URI "@rx ^/admin/user/list/" "ctl:ruleRemoveById=920440"
+    SecRule REQUEST_URI "@rx ^/admin/(user/(list|edit|usersettings)|domain/details)/" "ctl:ruleRemoveById=920440"
+
+SecRule SERVER_NAME "@rx ^$SUB_WORDPRESS\." "id:9102100,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=920450"
+
+SecRule SERVER_NAME "@rx ^$SUB_WORDPRESS\." "id:9102101,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
+    SecRule REQUEST_URI "@rx ^/wp-json/"
+
+SecRule SERVER_NAME "@rx ^$SUB_WORDPRESS\." "id:9102102,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
+    SecRule REQUEST_URI "@rx ^/wp-admin/admin-ajax\.php"
+
+SecRule REQUEST_FILENAME "@rx ^/(?:assets|static|build|dist|_next|_nuxt|bundles?|chunks|fonts|media|js|css|scripts)/" "id:9103000,phase:1,pass,nolog,t:none,chain"
+    SecRule REQUEST_FILENAME "@rx \.(?:js|mjs|css|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)\$" "ctl:ruleRemoveTargetById=930130;REQUEST_FILENAME"
+
+SecRule REQUEST_FILENAME "@rx [-.][A-Za-z0-9_-]{6,}\.(?:js|mjs|css|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)\$" "id:9103001,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetById=930130;REQUEST_FILENAME"
 
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/crowdsec/hshq-behavior.yaml
@@ -124504,17 +123315,25 @@ EOFMT
 # brute-force, ...). It does NOT touch the WAF (CRS/AppSec), which lives
 # in hshq-config.conf.
 #
-# Only one expression is enabled: successful API / SPA polling bursts that
-# trip crowdsecurity/http-crawl-non_statics (e.g. the Syncthing web UI
-# polling /rest/*). 200 GET/HEAD on the well-known API prefixes only;
-# scan-style traffic (400/403/404) and POST login brute force are left
-# intact. The previously-considered media-404 and Basic-auth-retry
-# whitelists are intentionally NOT included.
+# Expressions currently enabled:
+#   1. Successful API / SPA polling bursts that trip
+#      crowdsecurity/http-crawl-non_statics (e.g. the Syncthing web UI
+#      polling /rest/*). 200 GET/HEAD on the well-known API prefixes only;
+#      scan-style traffic (400/403/404) and POST login brute force are left
+#      intact.
+#   2. The Guacamole API session-tunnel 404s.
+#   3. The relay's internal ACME client traffic to the local CA
+#      (source IP $RELAYSERVER_WG_SV_IP, host $SUB_CADDY.$HOMESERVER_DOMAIN, /acme/*).
+#      This is the relay's own certificate renewal, not a forwarded client;
+#      external clients never match this because their source IP is real.
+#
+# The previously-considered media-404 and Basic-auth-retry whitelists are
+# intentionally NOT included.
 # =====================================================================
 name: hshq/behavior
 description: "Whitelist benign successful API/SPA polling so it does not trip the behavioural scenarios"
 whitelist:
-  reason: "successful API/SPA polling (200 GET/HEAD) on known API prefixes"
+  reason: "benign API/SPA polling, Guacamole tunnel 404s, and relay ACME traffic"
   expression:
     - >-
       evt.Meta.service == 'http' &&
@@ -124527,6 +123346,10 @@ whitelist:
       evt.Meta.target_fqdn == '$SUB_GUACAMOLE.$HOMESERVER_DOMAIN' &&
       evt.Parsed.verb in ['GET', 'HEAD'] &&
       evt.Meta.http_path matches '^/guacamole/api/session/tunnels/'
+    - >-
+      evt.Meta.target_fqdn == '$SUB_WORDPRESS.$HOMESERVER_DOMAIN' &&
+      evt.Meta.http_status in ['404', '403'] &&
+      evt.Meta.http_path matches '^/(wp-json|wp-admin)'
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/crowdsec/notifications/email.yaml
 type: email
@@ -124848,6 +123671,15 @@ api:
       - ::1
       - $DOCKER_NETWORK_RESERVED_RANGE
 EOFMT
+  if [ "$(checkValidIPAddress $RELAYSERVER_WG_SV_IP)" = "true" ]; then
+    cat <<EOFMT >> $HSHQ_STACKS_DIR/crowdsec/hshq-behavior.yaml
+    - >-
+      evt.Meta.source_ip == '$RELAYSERVER_WG_SV_IP' &&
+      evt.Meta.target_fqdn startsWith '$SUB_CADDY.$HOMESERVER_DOMAIN' &&
+      evt.Parsed.request startsWith '/acme/'
+EOFMT
+    sed -i "/^#INSERT_RS_IP_BYPASS_HERE$/s//name: relay_alert_no_ban\nfilters:\n  - Alert.GetScope() == \"Ip\" \&\& Alert.GetValue() == \"$RELAYSERVER_WG_SV_IP\"\nnotifications:\n  - email_alert\n  - baseline_file\non_success: break\n---/" "$HSHQ_STACKS_DIR/crowdsec/modes/enforce/profiles.yaml"
+  fi
 }
 
 function performUpdateCrowdSec()
@@ -124942,8 +123774,6 @@ services:
       - dock-aipriv-net
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -124977,8 +123807,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -125002,8 +123830,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -125023,8 +123849,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -125253,8 +124077,6 @@ services:
       - dock-proxy-net
       - int-whiteboardrt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -125271,8 +124093,6 @@ services:
       - dock-proxy-net
       - int-whiteboardrt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -125291,8 +124111,6 @@ services:
       - dock-ext-net
       - int-whiteboardrt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -125311,8 +124129,6 @@ services:
       - dock-proxy-net
       - int-whiteboardrt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -125329,8 +124145,6 @@ services:
       - int-whiteboardrt-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -125349,8 +124163,6 @@ services:
     networks:
       - int-whiteboardrt-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -125535,8 +124347,6 @@ services:
       - int-mdcollab-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mdcollab/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/mdcollab/dbexport:/dbexport
@@ -125571,8 +124381,6 @@ services:
       - dock-proxy-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -125591,8 +124399,6 @@ services:
       - dock-proxy-net
       - dock-ldap-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -125610,8 +124416,6 @@ services:
       - int-mdcollab-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -125844,7 +124648,7 @@ function installHaloSpeak()
   initServicesCredentials
   set +e
   outputConfigHaloSpeak
-  installStack halospeak halospeak-app "" $HOME/halospeak.env
+  installStack halospeak halospeak-app "" $HOME/halospeak.env 3
   retVal=$?
   if [ $retVal -ne 0 ]; then
     return $retVal
@@ -125945,8 +124749,6 @@ services:
       - dock-ext-net
       - dock-aipriv-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -125971,8 +124773,6 @@ services:
       - dock-aipriv-net
       - dock-ailimit-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -126054,6 +124854,580 @@ function performUpdateHaloSpeak()
       newVer=v1
       curImageList=hshq/halospeak:v3.0
       image_update_map[0]="hshq/halospeak:v3.0,hshq/halospeak:v3.0"
+    ;;
+    *)
+      is_upgrade_error=true
+      perform_update_report="ERROR ($perform_stack_name): Unknown version (v$perform_stack_ver)"
+      return
+    ;;
+  esac
+  upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
+  perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+# SecretSanta
+function installSecretSanta()
+{
+  set +e
+  is_integrate_hshq=$1
+  checkDeleteStackAndDirectory secretsanta "SecretSanta"
+  cdRes=$?
+  if [ $cdRes -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName secretsanta-db)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName secretsanta-app)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  set -e
+  mkdir $HSHQ_STACKS_DIR/secretsanta
+  mkdir $HSHQ_STACKS_DIR/secretsanta/config
+  mkdir $HSHQ_STACKS_DIR/secretsanta/data
+  mkdir $HSHQ_STACKS_DIR/secretsanta/db
+  mkdir $HSHQ_STACKS_DIR/secretsanta/dbexport
+  chmod 777 $HSHQ_STACKS_DIR/secretsanta/dbexport
+  initServicesCredentials
+  set +e
+  addUserMailu alias $SECRETSANTA_ADMIN_USERNAME $HOMESERVER_DOMAIN $EMAIL_ADMIN_EMAIL_ADDRESS
+  SECRETSANTA_ADMIN_PASSWORD_HASH=$(htpasswd -bnBC 10 "" $SECRETSANTA_ADMIN_PASSWORD | tr -d ':\n')
+  outputConfigSecretSanta
+  installStack secretsanta secretsanta-app "" $HOME/secretsanta.env
+  retVal=$?
+  if [ $retVal -ne 0 ]; then
+    return $retVal
+  fi
+  if ! [ "$SECRETSANTA_INIT_ENV" = "true" ]; then
+    sendEmail -s "$FMLNAME_SECRETSANTA_APP Admin Login Info" -b "$FMLNAME_SECRETSANTA_APP Admin Username: $SECRETSANTA_ADMIN_USERNAME\n$FMLNAME_SECRETSANTA_APP Admin Email: $SECRETSANTA_ADMIN_EMAIL_ADDRESS\n$FMLNAME_SECRETSANTA_APP Admin Password: $SECRETSANTA_ADMIN_PASSWORD\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
+    SECRETSANTA_INIT_ENV=true
+    updateConfigVar SECRETSANTA_INIT_ENV $SECRETSANTA_INIT_ENV
+  fi
+  sleep 3
+  addReadOnlyUserToDatabase SecretSanta postgres secretsanta-db $SECRETSANTA_DATABASE_NAME $SECRETSANTA_DATABASE_USER $SECRETSANTA_DATABASE_USER_PASSWORD $HSHQ_STACKS_DIR/secretsanta/dbexport $SECRETSANTA_DATABASE_READONLYUSER $SECRETSANTA_DATABASE_READONLYUSER_PASSWORD
+  if [ -z "$FMLNAME_SECRETSANTA_APP" ]; then
+    set +e
+    echo "ERROR: Formal name is empty, returning..."
+    return 1
+  fi
+  set -e
+  inner_block=""
+  inner_block=$inner_block">>https://$SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN {\n"
+  inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_SAFEHEADER\n"
+  inner_block=$inner_block">>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>reverse_proxy http://secretsanta-app:3000 {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>respond 404\n"
+  inner_block=$inner_block">>}"
+  updateCaddyBlocks $SUB_SECRETSANTA_APP $MANAGETLS_SECRETSANTA_APP "$is_integrate_hshq" $NETDEFAULT_SECRETSANTA_APP "$inner_block"
+  insertSubAuthelia $SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN bypass
+  if ! [ "$is_integrate_hshq" = "false" ]; then
+    insertEnableSvcAll secretsanta "$FMLNAME_SECRETSANTA_APP" $USERTYPE_SECRETSANTA_APP "https://$SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN" "secretsanta.png" "$(getHeimdallOrderFromSub $SUB_SECRETSANTA_APP $USERTYPE_SECRETSANTA_APP)"
+    restartAllCaddyContainers
+    checkAddDBConnection true secretsanta "$FMLNAME_SECRETSANTA_APP" postgres secretsanta-db $SECRETSANTA_DATABASE_NAME $SECRETSANTA_DATABASE_USER $SECRETSANTA_DATABASE_USER_PASSWORD
+  fi
+}
+
+function outputConfigSecretSanta()
+{
+  cat <<EOFMT > $HOME/secretsanta-compose.yml
+$STACK_VERSION_PREFIX secretsanta $(getScriptStackVersion secretsanta)
+
+services:
+  secretsanta-db:
+    image: $(getScriptImageByContainerName secretsanta-db)
+    container_name: secretsanta-db
+    hostname: secretsanta-db
+    user: "\${PORTAINER_UID}:\${PORTAINER_GID}"
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 256mb
+    networks:
+      - int-secretsanta-net
+      - dock-dbs-net
+    volumes:
+      - \${PORTAINER_HSHQ_STACKS_DIR}/secretsanta/db:/var/lib/postgresql/data
+      - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/secretsanta/dbexport:/dbexport
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.secretsanta-hourly-db.schedule=@every 1h"
+      - "ofelia.job-exec.secretsanta-hourly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.secretsanta-hourly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.secretsanta-hourly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.secretsanta-hourly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.secretsanta-hourly-db.email-from=SecretSanta Hourly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.secretsanta-hourly-db.mail-only-on-error=true"
+      - "ofelia.job-exec.secretsanta-monthly-db.schedule=0 0 8 1 * *"
+      - "ofelia.job-exec.secretsanta-monthly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.secretsanta-monthly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.secretsanta-monthly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.secretsanta-monthly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.secretsanta-monthly-db.email-from=SecretSanta Monthly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.secretsanta-monthly-db.mail-only-on-error=false"
+
+  secretsanta-app:
+    image: $(getScriptImageByContainerName secretsanta-app)
+    container_name: secretsanta-app
+    hostname: secretsanta-app
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - secretsanta-db
+    command: ["node", "server.js"]
+    networks:
+      - int-secretsanta-net
+      - dock-ext-net
+      - dock-internalmail-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  secretsanta-migrate:
+    image: $(getScriptImageByContainerName secretsanta-app)
+    container_name: secretsanta-migrate
+    hostname: secretsanta-migrate
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    command: ["node", "node_modules/prisma/build/index.js","migrate","deploy"]
+    networks:
+      - int-secretsanta-net
+
+networks:
+  dock-internalmail-net:
+    name: dock-internalmail
+    external: true
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-dbs-net:
+    name: dock-dbs
+    external: true
+  int-secretsanta-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+
+EOFMT
+  cat <<EOFMT > $HOME/secretsanta.env
+TZ=\${PORTAINER_TZ}
+POSTGRES_DB=$SECRETSANTA_DATABASE_NAME
+POSTGRES_USER=$SECRETSANTA_DATABASE_USER
+POSTGRES_PASSWORD=$SECRETSANTA_DATABASE_USER_PASSWORD
+DATABASE_URL=postgresql://$SECRETSANTA_DATABASE_USER:$SECRETSANTA_DATABASE_USER_PASSWORD@secretsanta-db:5432/${SECRETSANTA_DATABASE_NAME}?schema=public
+NODE_ENV=production
+NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
+NEXTAUTH_URL=https://$SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN
+MAGIC_LINK_SECRET=$SECRETSANTA_MAGIC_LINK_SECRET
+SESSION_SECRET=$SECRETSANTA_SESSION_SECRET
+MAGIC_LINK_EXPIRES_MINUTES=15
+EMAIL_HOST=$SMTP_HOSTNAME
+EMAIL_PORT=$SMTP_HOSTPORT
+EMAIL_FROM="Secret Santa <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+LEGAL_OPERATOR="Dewey, Cheatem, and Howe"
+LEGAL_CONTACT_EMAIL=$EMAIL_ADMIN_EMAIL_ADDRESS
+LEGAL_JURISDICTION="Timbuktu"
+NEXT_PUBLIC_CF_BEACON_TOKEN=
+EOFMT
+}
+
+function performUpdateSecretSanta()
+{
+  perform_stack_name=secretsanta
+  prepPerformUpdate
+  if [ $? -ne 0 ]; then return 1; fi
+  # The current version is included as a placeholder for when the next version arrives.
+  case "$perform_stack_ver" in
+    1)
+      newVer=v1
+      curImageList=postgres:15.0-bullseye,hshq/secretsanta:v1
+      image_update_map[0]="postgres:15.0-bullseye,postgres:15.0-bullseye"
+      image_update_map[1]="hshq/secretsanta:v1,hshq/secretsanta:v1"
+    ;;
+    *)
+      is_upgrade_error=true
+      perform_update_report="ERROR ($perform_stack_name): Unknown version (v$perform_stack_ver)"
+      return
+    ;;
+  esac
+  upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
+  perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+# CalDiy
+function installCalDiy()
+{
+  set +e
+  is_integrate_hshq=$1
+  checkDeleteStackAndDirectory caldiy "CalDiy"
+  cdRes=$?
+  if [ $cdRes -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName caldiy-db)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName caldiy-app)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName caldiy-api)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName caldiy-redis)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  set -e
+  mkdir $HSHQ_STACKS_DIR/caldiy
+  mkdir $HSHQ_STACKS_DIR/caldiy/db
+  mkdir $HSHQ_STACKS_DIR/caldiy/dbexport
+  chmod 777 $HSHQ_STACKS_DIR/caldiy/dbexport
+  initServicesCredentials
+  set +e
+  addUserMailu alias $CALDIY_ADMIN_USERNAME $HOMESERVER_DOMAIN $EMAIL_ADMIN_EMAIL_ADDRESS
+  CALDIY_ADMIN_PASSWORD_HASH=$(htpasswd -bnBC 10 "" $CALDIY_ADMIN_PASSWORD | tr -d ':\n')
+  if [ -z "$CALDIY_VAPID_KEYS" ]; then
+    CALDIY_VAPID_KEYS=$(docker run --rm --network none $(getScriptImageByContainerName caldiy-app) node -e 'console.log(JSON.stringify(require("web-push").generateVAPIDKeys()))')
+    updateConfigVar CALDIY_VAPID_KEYS $CALDIY_VAPID_KEYS
+  fi
+  if [ -z "$CALDIY_NEXT_PUBLIC_VAPID_PUBLIC_KEY" ]; then
+    CALDIY_NEXT_PUBLIC_VAPID_PUBLIC_KEY=$(printf '%s' "$CALDIY_VAPID_KEYS" | sed -E 's/.*"publicKey":"([^"]+)".*/\1/')
+    updateConfigVar CALDIY_NEXT_PUBLIC_VAPID_PUBLIC_KEY $CALDIY_NEXT_PUBLIC_VAPID_PUBLIC_KEY
+  fi
+  if [ -z "$CALDIY_VAPID_PRIVATE_KEY" ]; then
+    CALDIY_VAPID_PRIVATE_KEY=$(printf '%s' "$CALDIY_VAPID_KEYS" | sed -E 's/.*"privateKey":"([^"]+)".*/\1/')
+    updateConfigVar CALDIY_VAPID_PRIVATE_KEY $CALDIY_VAPID_PRIVATE_KEY
+  fi
+  outputConfigCalDiy
+  installStack caldiy caldiy-app "Ready in" $HOME/caldiy.env 5
+  retVal=$?
+  if [ $retVal -ne 0 ]; then
+    return $retVal
+  fi
+  if ! [ "$CALDIY_INIT_ENV" = "true" ]; then
+    sendEmail -s "$FMLNAME_CALDIY_APP Admin Login Info" -b "$FMLNAME_CALDIY_APP Admin Username: $CALDIY_ADMIN_USERNAME\n$FMLNAME_CALDIY_APP Admin Email: $CALDIY_ADMIN_EMAIL_ADDRESS\n$FMLNAME_CALDIY_APP Admin Password: $CALDIY_ADMIN_PASSWORD\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
+    CALDIY_INIT_ENV=true
+    updateConfigVar CALDIY_INIT_ENV $CALDIY_INIT_ENV
+  fi
+  sleep 3
+  addPrimaryUserCalDiy "$CALDIY_ADMIN_USERNAME" "$CALDIY_ADMIN_EMAIL_ADDRESS" "$CALDIY_ADMIN_PASSWORD" "$(getAdminEmailName) Cal.diy" true "$NEXTCLOUD_ADMIN_USERNAME" "$NEXTCLOUD_ADMIN_APP_PASSWORD"
+  addReadOnlyUserToDatabase CalDiy postgres caldiy-db $CALDIY_DATABASE_NAME $CALDIY_DATABASE_USER $CALDIY_DATABASE_USER_PASSWORD $HSHQ_STACKS_DIR/caldiy/dbexport $CALDIY_DATABASE_READONLYUSER $CALDIY_DATABASE_READONLYUSER_PASSWORD
+  if [ -z "$FMLNAME_CALDIY_APP" ]; then
+    set +e
+    echo "ERROR: Formal name is empty, returning..."
+    return 1
+  fi
+  set -e
+  inner_block=""
+  inner_block=$inner_block">>https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN {\n"
+  inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_SAFEHEADER\n"
+  inner_block=$inner_block">>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>@caldiy-api {\n"
+  inner_block=$inner_block">>>>>>>>path /api/v2 /api/v2/*\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>>>reverse_proxy @caldiy-api http://caldiy-api:80 {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>>>reverse_proxy /* http://caldiy-app:3000 {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>respond 404\n"
+  inner_block=$inner_block">>}"
+  updateCaddyBlocks $SUB_CALDIY_APP $MANAGETLS_CALDIY_APP "$is_integrate_hshq" $NETDEFAULT_CALDIY_APP "$inner_block"
+  insertSubAuthelia $SUB_CALDIY_APP.$HOMESERVER_DOMAIN bypass
+  if ! [ "$is_integrate_hshq" = "false" ]; then
+    insertEnableSvcAll caldiy "$FMLNAME_CALDIY_APP" $USERTYPE_CALDIY_APP "https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN" "caldiy.png" "$(getHeimdallOrderFromSub $SUB_CALDIY_APP $USERTYPE_CALDIY_APP)"
+    restartAllCaddyContainers
+    checkAddDBConnection true caldiy "$FMLNAME_CALDIY_APP" postgres caldiy-db $CALDIY_DATABASE_NAME $CALDIY_DATABASE_USER $CALDIY_DATABASE_USER_PASSWORD
+  fi
+}
+
+function outputConfigCalDiy()
+{
+  cat <<EOFMT > $HOME/caldiy-compose.yml
+$STACK_VERSION_PREFIX caldiy $(getScriptStackVersion caldiy)
+
+services:
+  caldiy-db:
+    image: $(getScriptImageByContainerName caldiy-db)
+    container_name: caldiy-db
+    hostname: caldiy-db
+    user: "\${PORTAINER_UID}:\${PORTAINER_GID}"
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 256mb
+    networks:
+      - int-caldiy-net
+      - dock-dbs-net
+    volumes:
+      - \${PORTAINER_HSHQ_STACKS_DIR}/caldiy/db:/var/lib/postgresql/data
+      - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/caldiy/dbexport:/dbexport
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.caldiy-hourly-db.schedule=@every 1h"
+      - "ofelia.job-exec.caldiy-hourly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.caldiy-hourly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-hourly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-hourly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-hourly-db.email-from=CalDiy Hourly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-hourly-db.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-monthly-db.schedule=0 0 8 1 * *"
+      - "ofelia.job-exec.caldiy-monthly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.caldiy-monthly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-monthly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-monthly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-monthly-db.email-from=CalDiy Monthly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-monthly-db.mail-only-on-error=false"
+
+  caldiy-app:
+    image: $(getScriptImageByContainerName caldiy-app)
+    container_name: caldiy-app
+    hostname: caldiy-app
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - caldiy-db
+      - caldiy-redis
+    networks:
+      - int-caldiy-net
+      - dock-ext-net
+      - dock-internalmail-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.caldiy-booking-reminder.schedule=@every 10m"
+      - "ofelia.job-exec.caldiy-booking-reminder.no-overlap=true"
+      - "ofelia.job-exec.caldiy-booking-reminder.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" --post-data=\"\" http://caldiy-app:3000/api/cron/bookingReminder'"
+      - "ofelia.job-exec.caldiy-booking-reminder.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-booking-reminder.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-booking-reminder.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-booking-reminder.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-booking-reminder.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.schedule=@every 10m"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.no-overlap=true"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" http://caldiy-app:3000/api/cron/calendar-subscriptions'"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.schedule=@daily"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.no-overlap=true"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" http://caldiy-app:3000/api/cron/calendar-subscriptions-cleanup'"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-change-timezone.schedule=@hourly"
+      - "ofelia.job-exec.caldiy-change-timezone.no-overlap=true"
+      - "ofelia.job-exec.caldiy-change-timezone.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" --post-data=\"\" http://caldiy-app:3000/api/cron/changeTimeZone'"
+      - "ofelia.job-exec.caldiy-change-timezone.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-change-timezone.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-change-timezone.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-change-timezone.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-change-timezone.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-selected-calendars.schedule=@daily"
+      - "ofelia.job-exec.caldiy-selected-calendars.no-overlap=true"
+      - "ofelia.job-exec.caldiy-selected-calendars.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" http://caldiy-app:3000/api/cron/selected-calendars'"
+      - "ofelia.job-exec.caldiy-selected-calendars.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-selected-calendars.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-selected-calendars.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-selected-calendars.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-selected-calendars.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-sync-app-meta.schedule=@daily"
+      - "ofelia.job-exec.caldiy-sync-app-meta.no-overlap=true"
+      - "ofelia.job-exec.caldiy-sync-app-meta.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" --post-data=\"\" http://caldiy-app:3000/api/cron/syncAppMeta'"
+      - "ofelia.job-exec.caldiy-sync-app-meta.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-sync-app-meta.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-sync-app-meta.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-sync-app-meta.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-sync-app-meta.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-webhook-triggers.schedule=@every 1m"
+      - "ofelia.job-exec.caldiy-webhook-triggers.no-overlap=true"
+      - "ofelia.job-exec.caldiy-webhook-triggers.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" --post-data=\"\" http://caldiy-app:3000/api/cron/webhookTriggers'"
+      - "ofelia.job-exec.caldiy-webhook-triggers.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-webhook-triggers.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-webhook-triggers.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-webhook-triggers.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-webhook-triggers.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-tasker-cron.schedule=@every 1m"
+      - "ofelia.job-exec.caldiy-tasker-cron.no-overlap=true"
+      - "ofelia.job-exec.caldiy-tasker-cron.command=sh -c 'wget -q -O /dev/null --header=\"authorization: Bearer \$\${CRON_SECRET}\" http://caldiy-app:3000/api/tasks/cron'"
+      - "ofelia.job-exec.caldiy-tasker-cron.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-tasker-cron.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-tasker-cron.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-tasker-cron.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-tasker-cron.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.schedule=@daily"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.no-overlap=true"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.command=sh -c 'wget -q -O /dev/null --header=\"authorization: Bearer \$\${CRON_SECRET}\" http://caldiy-app:3000/api/tasks/cleanup'"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.mail-only-on-error=true"
+
+  caldiy-api:
+    image: $(getScriptImageByContainerName caldiy-api)
+    container_name: caldiy-api
+    hostname: caldiy-api
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - caldiy-db
+      - caldiy-redis
+    networks:
+      - int-caldiy-net
+      - dock-ext-net
+      - dock-internalmail-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  caldiy-redis:
+    image: $(getScriptImageByContainerName caldiy-redis)
+    container_name: caldiy-redis
+    hostname: caldiy-redis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: redis-server
+      --requirepass $CALDIY_REDIS_PASSWORD
+    networks:
+      - dock-dbs-net
+      - int-caldiy-net
+
+networks:
+  dock-proxy-net:
+    name: dock-proxy
+    external: true
+  dock-internalmail-net:
+    name: dock-internalmail
+    external: true
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-dbs-net:
+    name: dock-dbs
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-caldiy-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+
+EOFMT
+  cat <<EOFMT > $HOME/caldiy.env
+TZ=\${PORTAINER_TZ}
+POSTGRES_DB=$CALDIY_DATABASE_NAME
+POSTGRES_USER=$CALDIY_DATABASE_USER
+POSTGRES_PASSWORD=$CALDIY_DATABASE_USER_PASSWORD
+DATABASE_URL=postgresql://$CALDIY_DATABASE_USER:$CALDIY_DATABASE_USER_PASSWORD@caldiy-db:5432/$CALDIY_DATABASE_NAME
+DATABASE_DIRECT_URL=\${DATABASE_URL}
+DATABASE_READ_URL=\${DATABASE_URL}
+DATABASE_WRITE_URL=\${DATABASE_URL}
+DATABASE_HOST=caldiy-db:5432
+REDIS_URL=redis://:$CALDIY_REDIS_PASSWORD@caldiy-redis:6379
+NEXT_PUBLIC_WEBAPP_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN
+NEXT_PUBLIC_WEBSITE_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN
+NEXT_PUBLIC_EMBED_LIB_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/embed/embed.js
+NEXTAUTH_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/api/auth
+NEXTAUTH_SECRET=$CALDIY_NEXTAUTH_SECRET
+NEXTAUTH_URL_INTERNAL=http://127.0.0.1:3000/api/auth
+API_PORT=80
+API_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/api
+WEB_APP_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN
+API_KEY_PREFIX=cal_
+REWRITE_API_V2_PREFIX=1
+LOG_LEVEL=info
+TASKER_ENABLE_WEBHOOKS=1
+TASKER_ENABLE_EMAILS=1
+STRIPE_API_KEY=sk_test_dummy
+STRIPE_WEBHOOK_SECRET=whsec_dummy
+CRON_ENABLE_APP_SYNC=true
+CRON_API_KEY=$CALDIY_CRON_API_KEY
+CALENDSO_ENCRYPTION_KEY=$CALDIY_CALENDSO_ENCRYPTION_KEY
+JWT_SECRET=$CALDIY_JWT_SECRET
+CRON_SECRET=$CALDIY_CRON_SECRET
+CALCOM_CREDENTIAL_SYNC_SECRET=$CALDIY_CALCOM_CREDENTIAL_SYNC_SECRET
+CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY=$CALDIY_CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY
+CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY=$CALDIY_CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY
+CAL_VIDEO_RECORDING_TOKEN_SECRET=$CALDIY_CAL_VIDEO_RECORDING_TOKEN_SECRET
+GOOGLE_WEBHOOK_TOKEN=$CALDIY_GOOGLE_WEBHOOK_TOKEN
+MICROSOFT_WEBHOOK_TOKEN=$CALDIY_MICROSOFT_WEBHOOK_TOKEN
+NEXT_PUBLIC_VAPID_PUBLIC_KEY=$CALDIY_NEXT_PUBLIC_VAPID_PUBLIC_KEY
+VAPID_PRIVATE_KEY=$CALDIY_VAPID_PRIVATE_KEY
+EMAIL_FROM=$EMAIL_ADMIN_EMAIL_ADDRESS
+EMAIL_FROM_NAME=Cal.diy $(getAdminEmailName)
+EMAIL_SERVER="smtp://$SMTP_HOSTNAME:$SMTP_HOSTPORT/?ignoreTLS=true"
+NODE_ENV=production
+NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
+CALCOM_TELEMETRY_DISABLED=1
+CSP_POLICY=
+NEXT_PUBLIC_APP_NAME=Cal.diy
+NEXT_PUBLIC_COMPANY_NAME=$HOMESERVER_NAME
+NEXT_PUBLIC_SUPPORT_MAIL_ADDRESS=$EMAIL_ADMIN_EMAIL_ADDRESS
+NEXT_PUBLIC_DISABLE_SIGNUP=true
+NEXT_PUBLIC_MINUTES_TO_BOOK=5
+NEXT_PUBLIC_WEBSITE_TERMS_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/terms
+NEXT_PUBLIC_WEBSITE_PRIVACY_POLICY_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/privacy
+CALDIY_JITSI_URL=https://$SUB_JITSI.$HOMESERVER_DOMAIN
+CALDIY_JITSI_PATH_PATTERN=cal-{uuid}
+CALDIY_DEFAULT_LOCATION=integrations:jitsi
+EOFMT
+}
+
+function performUpdateCalDiy()
+{
+  perform_stack_name=caldiy
+  prepPerformUpdate
+  if [ $? -ne 0 ]; then return 1; fi
+  # The current version is included as a placeholder for when the next version arrives.
+  case "$perform_stack_ver" in
+    1)
+      newVer=v1
+      curImageList=mirror.gcr.io/postgres:17.6,ghcr.io/homeserverhq/cal.diy-app:v6.2.0.1,ghcr.io/homeserverhq/cal.diy-api:v6.2.0.1,mirror.gcr.io/valkey/valkey:alpine3.23
+      image_update_map[0]="mirror.gcr.io/postgres:17.6,mirror.gcr.io/postgres:17.6"
+      image_update_map[1]="ghcr.io/homeserverhq/cal.diy-app:v6.2.0.1,ghcr.io/homeserverhq/cal.diy-app:v6.2.0.1"
+      image_update_map[2]="ghcr.io/homeserverhq/cal.diy-api:v6.2.0.1,ghcr.io/homeserverhq/cal.diy-api:v6.2.0.1"
+      image_update_map[3]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
     ;;
     *)
       is_upgrade_error=true
@@ -126157,8 +125531,6 @@ services:
       - int-exampleservice-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/exampleservice/db:/var/lib/postgresql/data
       - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/exampleservice/dbexport:/dbexport
@@ -126195,8 +125567,6 @@ services:
       - dock-ext-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -126320,8 +125690,6 @@ services:
       - dock-internalmail-net
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -126644,10 +126012,10 @@ function outputAllScriptServerScripts()
   hs_new_decrypt_password_prompt="Getting new config decrypt password..."
   hs_confirm_decrypt_password_prompt="Confirming new config decrypt password..."
   password_regex="^[a-zA-Z0-9(~!@#%^&*_+=<>?.,)-]+$"
-  password_regex_w_min8="^[a-zA-Z0-9(~!@#%^&*_+=<>?.,)-]{8,}$"
-  password_regex_w_min16="^[a-zA-Z0-9(~!@#%^&*_+=<>?.,)-]{16,}$"
-  password_text_description_w_min8="Must be letters, numbers, and/or (~!@#%^&*_+=<>?.,)- (>8 chars)"
-  password_text_description_w_min16="Must be letters, numbers, and/or (~!@#%^&*_+=<>?.,)- (>16 chars)"
+  password_regex_w_min8="^(?=.*[A-Z])(?=.*[a-z])(?=.*\\d)[a-zA-Z0-9()~!@#%^&*_+=<>?.,-]{8,}$"
+  password_regex_w_min16="^(?=.*[A-Z])(?=.*[a-z])(?=.*\\d)[a-zA-Z0-9()~!@#%^&*_+=<>?.,-]{16,}$"
+  password_text_description_w_min8="Must be upper/lower letters, numbers, and/or ()~!@#%^&*_+=<>?.,- (>=8 chars)"
+  password_text_description_w_min16="Must be upper/lower letters, numbers, and/or ()~!@#%^&*_+=<>?.,- (>=16 chars)"
   password_min_len=8
   password_max_len=64
   password_special_chars="(~!@#%^&*_+=<>?.,)-"
@@ -127514,7 +126882,7 @@ emailaddr=\$(getArgumentValue emailaddr "\$@")
 
 set +e
 echo "Emailing Vaultwarden import template to user..."
-emailUserVaultwardenCredentials "\$username" "\$emailaddr"
+emailUserVaultwardenCredentials "\$username" "\$emailaddr" "abcdefg"
 set -e
 performExitFunctions false
 
@@ -135244,8 +134612,6 @@ services:
       - dock-proxy-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -135273,7 +134639,7 @@ EOFMT
 TZ=\${PORTAINER_TZ}
 LOGIN=$DBGATE_ADMIN_USERNAME
 PASSWORD=$DBGATE_ADMIN_PASSWORD
-CONNECTIONS=ActivePieces,Adminer,Automatisch,Budibase,Calcom,Discourse,Dolibarr,EasyAppointments,EspoCRM,Firefly,FrappeHR,FreshRSS,Ghost,Gitea,Gitlab,Guacamole,HomeAssistant,Huginn,Immich,Invidious,InvoiceNinja,InvoiceShelf,Kanboard,Keila,KillBill,KillBillAPI,Langfuse,Linkwarden,Mastodon,Matomo,Matrix,Mealie,MeshCentral,Metabase,MindsDB,MintHCM,n8n,Nextcloud,Odoo,Ombi,OpenProject,Paperless,Pastefy,PeerTube,Penpot,PhotoPrism,Piped,Pixelfed,Rallly,Revolt,Shlink,SpeedtestTrackerLocal,SpeedtestTrackerVPN,StandardNotes,Twenty,Vaultwarden,Wallabag,Wekan,Wikijs,WordPress,Yamtrack,Zammad,Zulip,Taiga,OpenSign,DocuSeal,ControlR,Akaunting,Axelor,Langflow,Firecrawl,LibreChat,OpenWebUI,Khoj,LobeChat,RAGFlow,Dify,MindsDB,WaterCrawl,Flowise,NocoDB,Ente,Morphic,DocsGPT,Memos,Speakr,Monica,AFFiNE,Joplin,Superset,LiteLLM,Langfuse,Skyvern,Wger,WorkoutCool,SuiteCRM,HedgeDoc,BasicMemory,Cognee,LightRAG,mdCollab
+CONNECTIONS=ActivePieces,Adminer,Automatisch,Budibase,Calcom,Discourse,Dolibarr,EasyAppointments,EspoCRM,Firefly,FrappeHR,FreshRSS,Ghost,Gitea,Gitlab,Guacamole,HomeAssistant,Huginn,Immich,Invidious,InvoiceNinja,InvoiceShelf,Kanboard,Keila,KillBill,KillBillAPI,Langfuse,Linkwarden,Mastodon,Matomo,Matrix,Mealie,MeshCentral,Metabase,MindsDB,MintHCM,n8n,Nextcloud,Odoo,Ombi,OpenProject,Paperless,Pastefy,PeerTube,Penpot,PhotoPrism,Piped,Pixelfed,Rallly,Revolt,Shlink,SpeedtestTrackerLocal,SpeedtestTrackerVPN,StandardNotes,Twenty,Vaultwarden,Wallabag,Wekan,Wikijs,WordPress,Yamtrack,Zammad,Zulip,Taiga,OpenSign,DocuSeal,ControlR,Akaunting,Axelor,Langflow,Firecrawl,LibreChat,OpenWebUI,Khoj,LobeChat,RAGFlow,Dify,MindsDB,WaterCrawl,Flowise,NocoDB,Ente,Morphic,DocsGPT,Memos,Speakr,Monica,AFFiNE,Joplin,Superset,LiteLLM,Langfuse,Skyvern,Wger,WorkoutCool,SuiteCRM,HedgeDoc,BasicMemory,Cognee,LightRAG,mdCollab,SecretSanta,CalDiy
 LABEL_ActivePieces=ActivePieces
 ENGINE_ActivePieces=postgres@dbgate-plugin-postgres
 SERVER_ActivePieces=activepieces-db
@@ -135967,6 +135333,20 @@ DATABASE_mdCollab=MDCOLLAB_DATABASE_NAME
 USER_mdCollab=MDCOLLAB_DATABASE_USER
 PASSWORD_mdCollab=MDCOLLAB_DATABASE_USER_PASSWORD
 PORT_mdCollab=5432
+LABEL_SecretSanta=SecretSanta
+ENGINE_SecretSanta=postgres@dbgate-plugin-postgres
+SERVER_SecretSanta=secretsanta-db
+DATABASE_SecretSanta=SECRETSANTA_DATABASE_NAME
+USER_SecretSanta=SECRETSANTA_DATABASE_USER
+PASSWORD_SecretSanta=SECRETSANTA_DATABASE_USER_PASSWORD
+PORT_SecretSanta=5432
+LABEL_CalDiy=CalDiy
+ENGINE_CalDiy=postgres@dbgate-plugin-postgres
+SERVER_CalDiy=caldiy-db
+DATABASE_CalDiy=CALDIY_DATABASE_NAME
+USER_CalDiy=CALDIY_DATABASE_USER
+PASSWORD_CalDiy=CALDIY_DATABASE_USER_PASSWORD
+PORT_CalDiy=5432
 EOFMT
 #DBGATE_OUTPUT_CONFIG_ENV_END
 }
@@ -136096,8 +135476,6 @@ services:
       - dock-proxy-net
       - dock-dbs-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -136884,6 +136262,22 @@ SQLPAD_CONNECTIONS__mdcollab__username=$MDCOLLAB_DATABASE_USER
 SQLPAD_CONNECTIONS__mdcollab__password=$MDCOLLAB_DATABASE_USER_PASSWORD
 SQLPAD_CONNECTIONS__mdcollab__multiStatementTransactionEnabled='false'
 SQLPAD_CONNECTIONS__mdcollab__idleTimeoutSeconds=900
+SQLPAD_CONNECTIONS__secretsanta__name=SecretSanta
+SQLPAD_CONNECTIONS__secretsanta__driver=postgres
+SQLPAD_CONNECTIONS__secretsanta__host=secretsanta-db
+SQLPAD_CONNECTIONS__secretsanta__database=$SECRETSANTA_DATABASE_NAME
+SQLPAD_CONNECTIONS__secretsanta__username=$SECRETSANTA_DATABASE_USER
+SQLPAD_CONNECTIONS__secretsanta__password=$SECRETSANTA_DATABASE_USER_PASSWORD
+SQLPAD_CONNECTIONS__secretsanta__multiStatementTransactionEnabled='false'
+SQLPAD_CONNECTIONS__secretsanta__idleTimeoutSeconds=900
+SQLPAD_CONNECTIONS__caldiy__name=CalDiy
+SQLPAD_CONNECTIONS__caldiy__driver=postgres
+SQLPAD_CONNECTIONS__caldiy__host=caldiy-db
+SQLPAD_CONNECTIONS__caldiy__database=$CALDIY_DATABASE_NAME
+SQLPAD_CONNECTIONS__caldiy__username=$CALDIY_DATABASE_USER
+SQLPAD_CONNECTIONS__caldiy__password=$CALDIY_DATABASE_USER_PASSWORD
+SQLPAD_CONNECTIONS__caldiy__multiStatementTransactionEnabled='false'
+SQLPAD_CONNECTIONS__caldiy__idleTimeoutSeconds=900
 EOFSP
 #SQLPAD_OUTPUT_CONFIG_ENV_END
 }
@@ -137145,8 +136539,6 @@ services:
     networks:
       - dock-ext-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -137473,8 +136865,6 @@ services:
     networks:
       - dock-proxy-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -137803,13 +137193,15 @@ EOFCF
 ($CADDY_SNIPPET_BASEHEADER) {
   header {
     Referrer-Policy "strict-origin-when-cross-origin"
-    Strict-Transport-Security "max-age=31536000;"
-    X-XSS-Protection "1; mode=block"
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
     X-Content-Type-Options "nosniff"
+    X-Frame-Options "SAMEORIGIN"
     X-Robots-Tag "noindex, nofollow"
-    -Server
     Cross-Origin-Opener-Policy "same-origin"
+    Cross-Origin-Resource-Policy "same-site"
     Permissions-Policy "camera=(self), microphone=(self), geolocation=(self), payment=(), usb=()"
+    -Server
+    -X-XSS-Protection
     -Access-Control-Allow-Origin
     -Access-Control-Allow-Credentials
     -Access-Control-Allow-Methods
@@ -137819,11 +137211,11 @@ EOFCF
 }
 
 ($CADDY_SNIPPET_DEFAULTCSP) {
-  header Content-Security-Policy "default-src 'self' *.${HOMESERVER_DOMAIN} data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; style-src-elem 'self' 'unsafe-inline'; img-src 'self' *.${HOMESERVER_DOMAIN} data:; frame-src 'self' *.${HOMESERVER_DOMAIN} data: blob:; media-src 'self' *.${HOMESERVER_DOMAIN} data: blob:; connect-src 'self' *.${HOMESERVER_DOMAIN} wss://*.${HOMESERVER_DOMAIN} data:; object-src 'none'; frame-ancestors 'self' *.${HOMESERVER_DOMAIN}; upgrade-insecure-requests;"
+  header Content-Security-Policy "default-src 'self' *.${HOMESERVER_DOMAIN} data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; style-src-elem 'self' 'unsafe-inline'; img-src 'self' *.${HOMESERVER_DOMAIN} data:; frame-src 'self' *.${HOMESERVER_DOMAIN} data: blob:; media-src 'self' *.${HOMESERVER_DOMAIN} data: blob:; connect-src 'self' *.${HOMESERVER_DOMAIN} wss://*.${HOMESERVER_DOMAIN} data:; object-src 'none'; base-uri 'self'; form-action 'self' *.${HOMESERVER_DOMAIN}; frame-ancestors 'self' *.${HOMESERVER_DOMAIN}; upgrade-insecure-requests;"
 }
 
 ($CADDY_SNIPPET_RELAXEDCSP) {
-  header Content-Security-Policy "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; style-src-elem 'self' 'unsafe-inline' registry.npmmirror.com; font-src 'self' registry.npmmirror.com excalidraw.nyc3.cdn.digitaloceanspaces.com esm.sh data:; img-src 'self' img.shields.io secure.gravatar.com cdn.libravatar.org seccdn.libravatar.org i.ytimg.com github.com cdn.anythingllm.com assets.appsmith.com www.authelia.com registry.npmmirror.com *.s3.amazonaws.com activepieces.com *.activepieces.com ts.w.org *.${HOMESERVER_DOMAIN} data: blob:; frame-src 'self' www.youtube-nocookie.com www.youtube.com *.${HOMESERVER_DOMAIN} data: blob:; media-src 'self' *.${HOMESERVER_DOMAIN} github.com data: blob:; connect-src 'self' *.${HOMESERVER_DOMAIN} wss://*.${HOMESERVER_DOMAIN} api.comfy.org huggingface.co cdn.anythingllm.com registry.npmmirror.com libraries.excalidraw.com data:; object-src 'none'; frame-ancestors 'self' *.${HOMESERVER_DOMAIN}; upgrade-insecure-requests;"
+  header Content-Security-Policy "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; style-src-elem 'self' 'unsafe-inline' registry.npmmirror.com; font-src 'self' registry.npmmirror.com excalidraw.nyc3.cdn.digitaloceanspaces.com esm.sh data:; img-src 'self' img.shields.io secure.gravatar.com cdn.libravatar.org seccdn.libravatar.org i.ytimg.com github.com cdn.anythingllm.com assets.appsmith.com www.authelia.com registry.npmmirror.com *.s3.amazonaws.com activepieces.com *.activepieces.com ts.w.org *.${HOMESERVER_DOMAIN} data: blob:; frame-src 'self' www.youtube-nocookie.com www.youtube.com *.${HOMESERVER_DOMAIN} data: blob:; media-src 'self' *.${HOMESERVER_DOMAIN} github.com data: blob:; connect-src 'self' *.${HOMESERVER_DOMAIN} wss://*.${HOMESERVER_DOMAIN} api.comfy.org huggingface.co cdn.anythingllm.com registry.npmmirror.com libraries.excalidraw.com data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self' *.${HOMESERVER_DOMAIN}; upgrade-insecure-requests;"
 }
 
 # At some point we'll fix the svcs.snip and collapse these two
@@ -137840,23 +137232,26 @@ EOFCF
 }
 
 ($CADDY_SNIPPET_SAFEHEADERCORSAUTOMATED) {
-  @trusted_origin header_regexp origin_match Origin ^https?://([^/]*\.)?$(echo "$HOMESERVER_DOMAIN" | sed 's/\./\\./g')(:[0-9]+)?\$
+  @trusted_origin header_regexp origin_match Origin ^https?://([a-zA-Z0-9-]+\.)*$(echo "$HOMESERVER_DOMAIN" | sed 's/\./\\./g')(:[0-9]+)?\$
   @cors_preflight method OPTIONS
-  header Vary "Origin"
+  header +Vary "Origin"
   route @cors_preflight {
     handle @trusted_origin {
       header Access-Control-Allow-Origin "{header.Origin}"
       header Access-Control-Allow-Methods "GET, POST, PUT, PATCH, DELETE, OPTIONS"
       header Access-Control-Allow-Headers "Content-Type, Authorization, X-Requested-With"
       header Access-Control-Max-Age "3600"
-      respond "" 200
+      respond "" 204
     }
     handle {
       respond "" 403
     }
   }
-  header @trusted_origin Access-Control-Allow-Origin "{header.Origin}"
-  header @trusted_origin Access-Control-Allow-Headers "Content-Type, Authorization, X-Requested-With"
+  header @trusted_origin {
+    -Access-Control-Allow-Origin
+    Access-Control-Allow-Origin "{header.Origin}"
+    Access-Control-Allow-Headers "Content-Type, Authorization, X-Requested-With"
+  }
 }
 
 ($CADDY_SNIPPET_TRUSTEDPROXIES) {
@@ -137938,9 +137333,9 @@ function installCaddy()
   ca_url=$6
   ca_subdomain=$7
   ca_ip=$8
-  priv_ip_net="$9"
-  add_rip="${10}"
-
+  rs_vpn_ip="$9"
+  priv_ip_net="${10}"
+  add_rip="${11}"
   caddy_net_name=caddy-$net_name
   checkDeleteStackAndDirectory $caddy_net_name "Caddy"
   cdRes=$?
@@ -137948,11 +137343,10 @@ function installCaddy()
     return 1
   fi
   set -e
-
   mkdir $HSHQ_STACKS_DIR/$caddy_net_name
   mkdir $HSHQ_STACKS_DIR/$caddy_net_name/config
   mkdir $HSHQ_STACKS_DIR/$caddy_net_name/data
-  outputConfigCaddy $net_name $caddy_net_name $net_type $ipVarName $bind_ip $ca_name $ca_url $ca_subdomain $ca_ip "$priv_ip_net" "$add_rip"
+  outputConfigCaddy $net_name $caddy_net_name $net_type $ipVarName $bind_ip $ca_name $ca_url $ca_subdomain $ca_ip "$priv_ip_net" "$add_rip" "$rs_vpn_ip"
   installStack $caddy_net_name $caddy_net_name "serving initial configuration" $HOME/$caddy_net_name.env
   retval=$?
   if [ $retval -ne 0 ]; then
@@ -137973,6 +137367,7 @@ function outputConfigCaddy()
   ca_ip=$9
   priv_ip_net="${10}"
   add_rip="${11}"
+  rs_vpn_ip="${12}"
   case "$net_type" in
     home)
       cat <<EOFCF > $HOME/$caddy_net_name-compose.yml
@@ -137995,8 +137390,6 @@ services:
       - "\${$ipVarName}:$CADDY_HTTP_PORT:$CADDY_HTTP_PORT"
       - "\${$ipVarName}:$CADDY_HTTPS_PORT:$CADDY_HTTPS_PORT"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -138111,8 +137504,6 @@ services:
       - "$bind_ip:80:80"
       - "$bind_ip:443:443"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -138147,6 +137538,9 @@ EOFCF
   email $EMAIL_ADMIN_EMAIL_ADDRESS
   acme_ca https://acme-v02.api.letsencrypt.org/directory
   renew_interval {\$CERT_RENEW_INTERVAL}
+  servers {
+    trusted_proxies static {\$RELAYSERVER_WG_SV_IP}
+  }
   import /snippets/crowdsec_global_{\$ENABLE_CROWDSEC_BOUNCER:false}.snip
   pki {
     ca {\$CADDY_HSHQ_CA_NAME} {
@@ -138208,8 +137602,6 @@ services:
       - host.docker.internal:host-gateway
       - "$ca_subdomain:$ca_ip"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -138244,6 +137636,9 @@ EOFCF
   email $EMAIL_ADMIN_EMAIL_ADDRESS
   acme_ca https://acme-v02.api.letsencrypt.org/directory
   renew_interval {\$CERT_RENEW_INTERVAL}
+  servers {
+    trusted_proxies static {\$RELAYSERVER_WG_SV_IP}
+  }
   import /snippets/crowdsec_global_{\$ENABLE_CROWDSEC_BOUNCER:false}.snip
 }
 
@@ -138284,6 +137679,7 @@ ENABLE_ACCESS_LOGGING=false
 ENABLE_CROWDSEC_BOUNCER=false
 ENABLE_CROWDSEC_APPSEC=false
 CROWDSEC_API_KEY=$CROWDSEC_API_KEY
+RELAYSERVER_WG_SV_IP=${rs_vpn_ip}/32
 EOFCE
       ;;
     other)
@@ -138307,8 +137703,6 @@ services:
     extra_hosts:
       - "$ca_subdomain:$ca_ip"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
@@ -138580,7 +137974,7 @@ function installHostInterfaceCaddy()
 {
   interface_name="$1"
   interface_ip="$2"
-  installCaddy home-$interface_name home $(getHSHostIPVarName $interface_name) "$interface_ip" home na na na $(getHSHostSubnetVarName $interface_name) "$(getNonPrivateConnectingIP)"
+  installCaddy home-$interface_name home $(getHSHostIPVarName $interface_name) "$interface_ip" home na na na na $(getHSHostSubnetVarName $interface_name) "$(getNonPrivateConnectingIP)"
 }
 
 function convertDomainStringForCaddySnippet()
@@ -138735,8 +138129,6 @@ services:
       cdns-${cdns_stack_name}-net:
         ipv4_address: \${CLIENTDNS_SUBNET_PREFIX}.253
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/clientdns-${cdns_stack_name}/dnsmasq.conf:/etc/dnsmasq.conf
     environment:
       - HTTP_USER=$CUR_CLIENTDNS_ADMIN_USERNAME
@@ -138756,8 +138148,6 @@ services:
     sysctls:
       - net.ipv4.conf.all.src_valid_mark=1
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/clientdns-${cdns_stack_name}/Corefile:/config/coredns/Corefile:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/clientdns-${cdns_stack_name}/clientdns-${cdns_stack_name}.conf:/config/wg0.conf
 
@@ -138939,8 +138329,6 @@ services:
       - dock-proxy-net
       - dock-internalmail-net
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro

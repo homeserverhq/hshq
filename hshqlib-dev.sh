@@ -123297,6 +123297,11 @@ SecRule SERVER_NAME "@rx ^$SUB_WORDPRESS\." "id:9102101,phase:1,pass,nolog,t:non
 SecRule SERVER_NAME "@rx ^$SUB_WORDPRESS\." "id:9102102,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
     SecRule REQUEST_URI "@rx ^/wp-admin/admin-ajax\.php"
 
+SecRule REQUEST_FILENAME "@rx ^/(?:assets|static|build|dist|_next|_nuxt|bundles?|chunks|fonts|media|js|css|scripts)/" "id:9103000,phase:1,pass,nolog,t:none,chain"
+    SecRule REQUEST_FILENAME "@rx \.(?:js|mjs|css|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)\$" "ctl:ruleRemoveTargetById=930130;REQUEST_FILENAME"
+
+SecRule REQUEST_FILENAME "@rx [-.][A-Za-z0-9_-]{6,}\.(?:js|mjs|css|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)\$" "id:9103001,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetById=930130;REQUEST_FILENAME"
+
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/crowdsec/hshq-behavior.yaml
 # =====================================================================
