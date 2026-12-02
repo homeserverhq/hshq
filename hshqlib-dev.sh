@@ -101106,7 +101106,7 @@ function installOpenWebUI()
   inner_block=$inner_block">>}"
   updateCaddyBlocks $SUB_OPENWEBUI_APP $MANAGETLS_OPENWEBUI_APP "$is_integrate_hshq" $NETDEFAULT_OPENWEBUI_APP "$inner_block"
   # Special Case Replacement
-  sed -i "s/#OWUI_FILES_REPLACE_LINE_1/header @owuiFiles >Content-Type \"text\/plain; charset=utf-8\"/" $HSHQ_STACKS_DIR/caddy-common/snippets/svcs.snip
+  sed -i "s/#OWUI_FILES_REPLACE_LINE_1/header @owuiFiles >-X-Content-Type-Options/" $HSHQ_STACKS_DIR/caddy-common/snippets/svcs.snip
   sed -i "s/#OWUI_FILES_REPLACE_LINE_2/header @owuiFiles >Content-Disposition \"inline\"/" $HSHQ_STACKS_DIR/caddy-common/snippets/svcs.snip
   sed -i "s/#OWUI_FILES_REPLACE_LINE_3/header @owuiFiles >Cache-Control \"no-store, no-cache, must-revalidate, max-age=0\"/" $HSHQ_STACKS_DIR/caddy-common/snippets/svcs.snip
   insertSubAuthelia $SUB_OPENWEBUI_APP.$HOMESERVER_DOMAIN bypass
@@ -126069,8 +126069,8 @@ function outputAllScriptServerScripts()
   hs_new_decrypt_password_prompt="Getting new config decrypt password..."
   hs_confirm_decrypt_password_prompt="Confirming new config decrypt password..."
   password_regex="^[a-zA-Z0-9(~!@#%^&*_+=<>?.,)-]+$"
-  password_regex_w_min8="^(?=.*[A-Z])(?=.*[a-z])(?=.*\\d)[a-zA-Z0-9()~!@#%^&*_+=<>?.,-]{8,}$"
-  password_regex_w_min16="^(?=.*[A-Z])(?=.*[a-z])(?=.*\\d)[a-zA-Z0-9()~!@#%^&*_+=<>?.,-]{16,}$"
+  password_regex_w_min8="^(?=.*[A-Z])(?=.*[a-z])(?=.*\\\\d)[a-zA-Z0-9()~!@#%^&*_+=<>?.,-]{8,}$"
+  password_regex_w_min16="^(?=.*[A-Z])(?=.*[a-z])(?=.*\\\\d)[a-zA-Z0-9()~!@#%^&*_+=<>?.,-]{16,}$"
   password_text_description_w_min8="Must be upper/lower letters, numbers, and/or ()~!@#%^&*_+=<>?.,- (>=8 chars)"
   password_text_description_w_min16="Must be upper/lower letters, numbers, and/or ()~!@#%^&*_+=<>?.,- (>=16 chars)"
   password_min_len=8
