@@ -1,5 +1,5 @@
 #!/bin/bash
-HSHQ_LIB_SCRIPT_VERSION=251
+HSHQ_LIB_SCRIPT_VERSION=252
 LOG_LEVEL=info
 
 # Copyright (C) 2023 HomeServerHQ <drdoug@homeserverhq.com>
@@ -21432,6 +21432,12 @@ function checkUpdateVersion()
     HSHQ_VERSION=251
     updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
   fi
+  if [ $HSHQ_VERSION -lt 252 ]; then
+    echo "Updating to Version 252..."
+    version252Update
+    HSHQ_VERSION=252
+    updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
+  fi
   if [ $HSHQ_VERSION -lt $HSHQ_LIB_SCRIPT_VERSION ]; then
     echo "Updating to Version $HSHQ_LIB_SCRIPT_VERSION..."
     HSHQ_VERSION=$HSHQ_LIB_SCRIPT_VERSION
@@ -24162,9 +24168,6 @@ function version220Update()
     docker network rm dock-aipriv > /dev/null 2>&1
     docker network create -o com.docker.network.bridge.name=$NET_AIPRIVATE_BRIDGE_NAME --driver=bridge --subnet $docker_subnet --internal dock-aipriv > /dev/null
   fi
-  sudo sed -i "/^SVCD_AISTACK_MINDSDB_APP=/d" $CONFIG_FILE > /dev/null 2>&1
-  sudo sed -i "/^SVCD_AISTACK_LANGFUSE=/d" $CONFIG_FILE > /dev/null 2>&1
-  sudo sed -i "/^SVCD_AISTACK_OPENWEBUI=/d" $CONFIG_FILE > /dev/null 2>&1
   curl -fsSL https://gvisor.dev/archive.key | sudo gpg --yes --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" | sudo tee /etc/apt/sources.list.d/gvisor.list > /dev/null 2>&1
   sudo apt-get update > /dev/null 2>&1
@@ -24662,6 +24665,7 @@ function version239Update()
   sudo sqlite3 $HSHQ_DB "PRAGMA table_info(hsvpn_connections);" | grep -q "VPNRoutingTable" || sudo sqlite3 $HSHQ_DB "ALTER TABLE hsvpn_connections ADD COLUMN VPNRoutingTable integer;"
   for conf in $HSHQ_WIREGUARD_DIR/vpn/*.conf
   do
+    if ! test -f "$conf"; then continue; fi
     sudo grep -q "PostUp" "$conf" > /dev/null 2>&1
     if [ $? -ne 0 ]; then
       curAbbrev=$(basename $conf | cut -d"-" -f2 | cut -d"." -f1)
@@ -24903,16 +24907,19 @@ EOFFP
 }
 EOFSC
   docker ps | grep -q nextcloud-app > /dev/null 2>&1
-  if [ $? -eq 0 ] && [ -z "$NEXTCLOUD_ADMIN_APP_PASSWORD" ]; then
-    NEXTCLOUD_ADMIN_APP_PASSWORD=$(docker exec -u www-data -e NC_PASS="$NEXTCLOUD_ADMIN_PASSWORD" nextcloud-app php occ user:auth-tokens:add --name="HSHQ" --password-from-env "$NEXTCLOUD_ADMIN_USERNAME" | tail -n 1)
-    updateConfigVar NEXTCLOUD_ADMIN_APP_PASSWORD "$NEXTCLOUD_ADMIN_APP_PASSWORD"
+  if [ $? -eq 0 ]; then
+    docker exec -u www-data nextcloud-app php occ config:system:delete trusted_proxies > /dev/null 2>&1
+    docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 0 --value=$DOCKER_NETWORK_RESERVED_RANGE > /dev/null 2>&1
+    if ! [ -z "$RELAYSERVER_WG_SV_IP" ]; then
+      docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 1 --value=${RELAYSERVER_WG_SV_IP}/32 > /dev/null 2>&1
+    fi
+    docker exec -u www-data nextcloud-app php occ --no-warnings config:system:set serverid --value=1 > /dev/null 2>&1
   fi
-  docker exec -u www-data nextcloud-app php occ config:system:delete trusted_proxies > /dev/null 2>&1
-  docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 0 --value=$DOCKER_NETWORK_RESERVED_RANGE > /dev/null 2>&1
-  if ! [ -z "$RELAYSERVER_WG_SV_IP" ]; then
-    docker exec -u www-data nextcloud-app php occ config:system:set trusted_proxies 1 --value=${RELAYSERVER_WG_SV_IP}/32 > /dev/null 2>&1
-  fi
-  docker exec -u www-data nextcloud-app php occ --no-warnings config:system:set serverid --value=1 > /dev/null 2>&1
+}
+
+function version252Update()
+{
+  updateCrowdSecExceptions
 }
 
 function getNextHSVPNRoutingTable()
@@ -25343,81 +25350,6 @@ EOFRS
 
 function addAllReadonlyDBUsers()
 {
-  checkAddVarsToServiceConfig "ActivePieces" "ACTIVEPIECES_DATABASE_READONLYUSER=,ACTIVEPIECES_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Adminer" "ADMINER_DATABASE_READONLYUSER=,ADMINER_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Automatisch" "AUTOMATISCH_DATABASE_READONLYUSER=,AUTOMATISCH_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Budibase" "BUDIBASE_DATABASE_READONLYUSER=,BUDIBASE_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Calcom" "CALCOM_DATABASE_READONLYUSER=,CALCOM_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Discourse" "DISCOURSE_DATABASE_READONLYUSER=,DISCOURSE_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Dolibarr" "DOLIBARR_DATABASE_READONLYUSER=,DOLIBARR_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "EasyAppointments" "EASYAPPOINTMENTS_DATABASE_READONLYUSER=,EASYAPPOINTMENTS_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "EspoCRM" "ESPOCRM_DATABASE_READONLYUSER=,ESPOCRM_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "FireflyIII" "FIREFLY_DATABASE_READONLYUSER=,FIREFLY_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "FrappeHR" "FRAPPE_HR_DATABASE_READONLYUSER=,FRAPPE_HR_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "FreshRSS" "FRESHRSS_DATABASE_READONLYUSER=,FRESHRSS_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Ghost" "GHOST_DATABASE_READONLYUSER=,GHOST_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Gitea" "GITEA_DATABASE_READONLYUSER=,GITEA_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Gitlab" "GITLAB_DATABASE_READONLYUSER=,GITLAB_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Guacamole" "GUACAMOLE_DATABASE_READONLYUSER=,GUACAMOLE_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "HomeAssistant" "HOMEASSISTANT_DATABASE_READONLYUSER=,HOMEASSISTANT_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Huginn" "HUGINN_DATABASE_READONLYUSER=,HUGINN_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Immich" "IMMICH_DATABASE_READONLYUSER=,IMMICH_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Invidious" "INVIDIOUS_DATABASE_READONLYUSER=,INVIDIOUS_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "InvoiceNinja" "INVOICENINJA_DATABASE_READONLYUSER=,INVOICENINJA_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "InvoiceShelf" "INVOICESHELF_DATABASE_READONLYUSER=,INVOICESHELF_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Kanboard" "KANBOARD_DATABASE_READONLYUSER=,KANBOARD_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Keila" "KEILA_DATABASE_READONLYUSER=,KEILA_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "KillBill" "KILLBILL_KB_DATABASE_READONLYUSER=,KILLBILL_KB_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "KillBill" "KILLBILL_KAUI_DATABASE_READONLYUSER=,KILLBILL_KAUI_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Linkwarden" "LINKWARDEN_DATABASE_READONLYUSER=,LINKWARDEN_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Mastodon" "MASTODON_DATABASE_READONLYUSER=,MASTODON_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Matomo" "MATOMO_DATABASE_READONLYUSER=,MATOMO_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Matrix" "MATRIX_DATABASE_READONLYUSER=,MATRIX_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Mealie" "MEALIE_DATABASE_READONLYUSER=,MEALIE_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "MeshCentral" "MESHCENTRAL_DATABASE_READONLYUSER=,MESHCENTRAL_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Metabase" "METABASE_DATABASE_READONLYUSER=,METABASE_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "MintHCM" "MINTHCM_DATABASE_READONLYUSER=,MINTHCM_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "n8n" "N8N_DATABASE_READONLYUSER=,N8N_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Nextcloud" "NEXTCLOUD_DATABASE_READONLYUSER=,NEXTCLOUD_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Odoo" "ODOO_DATABASE_READONLYUSER=,ODOO_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Ombi" "OMBI_DATABASE_READONLYUSER=,OMBI_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "OpenProject" "OPENPROJECT_DATABASE_READONLYUSER=,OPENPROJECT_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Paperless" "PAPERLESS_DATABASE_READONLYUSER=,PAPERLESS_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Pastefy" "PASTEFY_DATABASE_READONLYUSER=,PASTEFY_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "PeerTube" "PEERTUBE_DATABASE_READONLYUSER=,PEERTUBE_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Penpot" "PENPOT_DATABASE_READONLYUSER=,PENPOT_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "PhotoPrism" "PHOTOPRISM_DATABASE_READONLYUSER=,PHOTOPRISM_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Piped" "PIPED_DATABASE_READONLYUSER=,PIPED_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Pixelfed" "PIXELFED_DATABASE_READONLYUSER=,PIXELFED_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Rallly" "RALLLY_DATABASE_READONLYUSER=,RALLLY_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Shlink" "SHLINK_DATABASE_READONLYUSER=,SHLINK_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "StandardNotes" "STANDARDNOTES_DATABASE_READONLYUSER=,STANDARDNOTES_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "SpeedtestTrackerLocal" "SPEEDTEST_TRACKER_LOCAL_DATABASE_READONLYUSER=,SPEEDTEST_TRACKER_LOCAL_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "SpeedtestTrackerVPN" "SPEEDTEST_TRACKER_VPN_DATABASE_READONLYUSER=,SPEEDTEST_TRACKER_VPN_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Twenty" "TWENTY_DATABASE_READONLYUSER=,TWENTY_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Vaultwarden" "VAULTWARDEN_DATABASE_READONLYUSER=,VAULTWARDEN_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Wallabag" "WALLABAG_DATABASE_READONLYUSER=,WALLABAG_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Wikijs" "WIKIJS_DATABASE_READONLYUSER=$WIKIJS_DATABASE_READONLYUSER,WIKIJS_DATABASE_READONLYUSER_PASSWORD=$WIKIJS_DATABASE_READONLYUSER_PASSWORD" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Wordpress" "WORDPRESS_DATABASE_READONLYUSER=,WORDPRESS_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Yamtrack" "YAMTRACK_DATABASE_READONLYUSER=,YAMTRACK_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Zammad" "ZAMMAD_DATABASE_READONLYUSER=,ZAMMAD_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Zulip" "ZULIP_DATABASE_READONLYUSER=,ZULIP_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Taiga" "TAIGA_DATABASE_READONLYUSER=,TAIGA_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "DocuSeal" "DOCUSEAL_DATABASE_READONLYUSER=,DOCUSEAL_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "ControlR" "CONTROLR_DATABASE_READONLYUSER=,CONTROLR_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Akaunting" "AKAUNTING_DATABASE_READONLYUSER=,AKAUNTING_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Axelor" "AXELOR_DATABASE_READONLYUSER=,AXELOR_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Langflow" "LANGFLOW_DATABASE_READONLYUSER=,LANGFLOW_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "LibreChat" "LIBRECHAT_DATABASE_READONLYUSER=,LIBRECHAT_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "OpenWebUI" "OPENWEBUI_DATABASE_READONLYUSER=,OPENWEBUI_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Khoj" "KHOJ_DATABASE_READONLYUSER=,KHOJ_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "LobeChat" "LOBECHAT_DATABASE_READONLYUSER=,LOBECHAT_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "RAGFlow" "RAGFLOW_DATABASE_READONLYUSER=,RAGFLOW_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Dify" "DIFY_DATABASE_READONLYUSER=,DIFY_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Wekan" "WEKAN_DATABASE_READONLYUSER=,WEKAN_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "Revolt" "REVOLT_DATABASE_READONLYUSER=,REVOLT_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "OpenSign" "OPENSIGN_DATABASE_READONLYUSER=,OPENSIGN_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
-  checkAddVarsToServiceConfig "LibreChat" "LIBRECHAT_MONGODB_READONLYUSER=,LIBRECHAT_MONGODB_READONLYUSER_PASSWORD=" $CONFIG_FILE false
   initServicesCredentials
   addReadOnlyUserToDatabase ActivePieces postgres activepieces-db $ACTIVEPIECES_DATABASE_NAME $ACTIVEPIECES_DATABASE_USER $ACTIVEPIECES_DATABASE_USER_PASSWORD $HSHQ_STACKS_DIR/activepieces/dbexport $ACTIVEPIECES_DATABASE_READONLYUSER $ACTIVEPIECES_DATABASE_READONLYUSER_PASSWORD
   addReadOnlyUserToDatabase Adminer mysql adminer-db $ADMINER_DATABASE_NAME root $ADMINER_DATABASE_ROOT_PASSWORD $HSHQ_STACKS_DIR/adminer/dbexport $ADMINER_DATABASE_READONLYUSER $ADMINER_DATABASE_READONLYUSER_PASSWORD
@@ -36131,6 +36063,22 @@ function initServicesCredentials()
     NEXTCLOUD_TOKEN_ENCRYPTION_KEY=$(python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
     updateConfigVar NEXTCLOUD_TOKEN_ENCRYPTION_KEY $NEXTCLOUD_TOKEN_ENCRYPTION_KEY
   fi
+  if [ -z "$NEXTCLOUD_ADMIN_APP_PASSWORD" ]; then
+    if [ -d $HSHQ_STACKS_DIR/nextcloud ]; then
+      nap_curE=${-//[^e]/}
+      set +e
+      docker ps | grep -q nextcloud-app > /dev/null 2>&1
+      if [ $? -eq 0 ]; then
+        NEXTCLOUD_ADMIN_APP_PASSWORD=$(docker exec -u www-data -e NC_PASS="$NEXTCLOUD_ADMIN_PASSWORD" nextcloud-app php occ user:auth-tokens:add --name="HSHQ" --password-from-env "$NEXTCLOUD_ADMIN_USERNAME" | tail -n 1)
+        if [ $? -eq 0 ] && ! [ -z "$NEXTCLOUD_ADMIN_APP_PASSWORD" ]; then
+          updateConfigVar NEXTCLOUD_ADMIN_APP_PASSWORD "$NEXTCLOUD_ADMIN_APP_PASSWORD"
+        fi
+      fi
+      if ! [ -z "$nap_curE" ]; then
+        set -e
+      fi
+    fi
+  fi
   if [ -z "$MATRIX_DATABASE_NAME" ]; then
     MATRIX_DATABASE_NAME="matrixdb"
     updateConfigVar MATRIX_DATABASE_NAME $MATRIX_DATABASE_NAME
@@ -41257,6 +41205,12 @@ function installBaseStacks()
 function initServiceVars()
 {
   set +e
+  sed -i "/^SVCD_AISTACK_MINDSDB_APP=/d" $CONFIG_FILE > /dev/null 2>&1
+  sed -i "/^SVCD_AISTACK_LANGFUSE=/d" $CONFIG_FILE > /dev/null 2>&1
+  sed -i "/^SVCD_AISTACK_OPENWEBUI=/d" $CONFIG_FILE > /dev/null 2>&1
+  sed -i "/^SVCD_FIREFLY=/d" $CONFIG_FILE > /dev/null 2>&1
+  sed -i "/^SVCD_IMMICH=/d" $CONFIG_FILE > /dev/null 2>&1
+  sed -i "/^SVCD_PAPERLESS=/d" $CONFIG_FILE > /dev/null 2>&1
   checkAddSvc "SVCD_ACTIVEPIECES_APP=activepieces,activepieces,primary,admin,ActivePieces,activepieces,hshq"
   checkAddSvc "SVCD_ADGUARD=adguard,adguard,primary,admin,AdguardHome,adguard,hshq"
   checkAddSvc "SVCD_ADMINER=adminer,adminer,primary,admin,Adminer,adminer,hshq"
@@ -41294,7 +41248,6 @@ function initServiceVars()
   checkAddSvc "SVCD_FILEBROWSER=filebrowser,filebrowser,other,user,FileBrowser,filebrowser,hshq"
   checkAddSvc "SVCD_FILEDROP=filedrop,filedrop,other,user,FileDrop,filedrop,hshq"
   checkAddSvc "SVCD_FILES=files,files,other,user,Files,files,hshq"
-  sed -i "s/SVCD_FIREFLY=/SVCD_FIREFLY_APP=/" $CONFIG_FILE
   checkAddSvc "SVCD_FIREFLY_APP=firefly,fireflyiii,home,admin,Firefly III,fireflyiii,hshq"
   checkAddSvc "SVCD_FIREFLY_IMPORTER=firefly,fireflyiii-importer,home,admin,Firefly III-Importer,fireflyiii-importer,hshq"
   checkAddSvc "SVCD_FIREFLY_FINTSIMPORTER=firefly,fireflyiii-fints-importer,home,admin,Firefly III-FinTS-Importer,fireflyiii-fints-importer,hshq"
@@ -41318,7 +41271,6 @@ function initServiceVars()
   checkAddSvc "SVCD_SCRIPTSERVER=script-server,script-server,primary,admin,Script-server,script-server,hshq"
   checkAddSvc "SVCD_HUGINN=huginn,huginn,primary,user,Huginn,huginn,hshq"
   checkAddSvc "SVCD_IMAGES=images,images,other,user,Images,images,hshq"
-  sed -i "s/SVCD_IMMICH=/SVCD_IMMICH_APP=/" $CONFIG_FILE
   checkAddSvc "SVCD_IMMICH_APP=immich,immich,other,user,Immich,immich,le"
   checkAddSvc "SVCD_INFLUXDB=sysutils,influxdb,primary,admin,InfluxDB,influxdb,hshq"
   checkAddSvc "SVCD_INVIDIOUS=invidious,invidious,primary,user,Invidious,invidious,hshq"
@@ -41357,7 +41309,6 @@ function initServiceVars()
   checkAddSvc "SVCD_OPENLDAP_MANAGER=openldap,usermanager,other,user,User Manager,usermanager,hshq"
   checkAddSvc "SVCD_OPENLDAP_PHP=openldap,ldapphp,primary,admin,LDAP PHP,ldapphp,hshq"
   checkAddSvc "SVCD_OPENPROJECT_APP=openproject,openproject,primary,user,OpenProject,openproject,hshq"
-  sed -i "s/SVCD_PAPERLESS=/SVCD_PAPERLESS_APP=/" $CONFIG_FILE
   checkAddSvc "SVCD_PAPERLESS_APP=paperless,paperless,primary,user,Paperless-ngx,paperless,hshq"
   checkAddSvc "SVCD_PAPERLESS_AI_WEB=paperless,paperless-ai,primary,user,Zettelrobbe,paperless-ai,hshq"
   checkAddSvc "SVCD_PAPERLESS_GPT_WEB=paperless,paperless-gpt,primary,user,Paperless-GPT,paperless-gpt,hshq"
@@ -45839,6 +45790,82 @@ function checkAddAllNewSvcs()
   checkAddServiceToConfig "HaloSpeak" "HALOSPEAK_INIT_ENV=false,HALOSPEAK_API_KEY=" $CONFIG_FILE false
   checkAddServiceToConfig "SecretSanta" "SECRETSANTA_INIT_ENV=false,SECRETSANTA_ADMIN_USERNAME=,SECRETSANTA_ADMIN_EMAIL_ADDRESS=,SECRETSANTA_ADMIN_PASSWORD=,SECRETSANTA_DATABASE_NAME=,SECRETSANTA_DATABASE_USER=,SECRETSANTA_DATABASE_USER_PASSWORD=,SECRETSANTA_DATABASE_READONLYUSER=,SECRETSANTA_DATABASE_READONLYUSER_PASSWORD=,SECRETSANTA_MAGIC_LINK_SECRET=,SECRETSANTA_SESSION_SECRET=" $CONFIG_FILE false
   checkAddServiceToConfig "CalDiy" "CALDIY_INIT_ENV=false,CALDIY_ADMIN_USERNAME=,CALDIY_ADMIN_EMAIL_ADDRESS=,CALDIY_ADMIN_PASSWORD=,CALDIY_DATABASE_NAME=,CALDIY_DATABASE_USER=,CALDIY_DATABASE_USER_PASSWORD=,CALDIY_DATABASE_READONLYUSER=,CALDIY_DATABASE_READONLYUSER_PASSWORD=,CALDIY_REDIS_PASSWORD=,CALDIY_NEXTAUTH_SECRET=,CALDIY_CALENDSO_ENCRYPTION_KEY=,CALDIY_JWT_SECRET=,CALDIY_CRON_API_KEY=,CALDIY_CRON_SECRET=,CALDIY_CALCOM_CREDENTIAL_SYNC_SECRET=,CALDIY_CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY=,CALDIY_CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY=,CALDIY_CAL_VIDEO_RECORDING_TOKEN_SECRET=,CALDIY_GOOGLE_WEBHOOK_TOKEN=,CALDIY_MICROSOFT_WEBHOOK_TOKEN=,CALDIY_VAPID_KEYS=,CALDIY_NEXT_PUBLIC_VAPID_PUBLIC_KEY=,CALDIY_VAPID_PRIVATE_KEY=" $CONFIG_FILE false
+  # Read-only users
+  checkAddVarsToServiceConfig "ActivePieces" "ACTIVEPIECES_DATABASE_READONLYUSER=,ACTIVEPIECES_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Adminer" "ADMINER_DATABASE_READONLYUSER=,ADMINER_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Automatisch" "AUTOMATISCH_DATABASE_READONLYUSER=,AUTOMATISCH_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Budibase" "BUDIBASE_DATABASE_READONLYUSER=,BUDIBASE_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Calcom" "CALCOM_DATABASE_READONLYUSER=,CALCOM_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Discourse" "DISCOURSE_DATABASE_READONLYUSER=,DISCOURSE_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Dolibarr" "DOLIBARR_DATABASE_READONLYUSER=,DOLIBARR_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "EasyAppointments" "EASYAPPOINTMENTS_DATABASE_READONLYUSER=,EASYAPPOINTMENTS_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "EspoCRM" "ESPOCRM_DATABASE_READONLYUSER=,ESPOCRM_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "FireflyIII" "FIREFLY_DATABASE_READONLYUSER=,FIREFLY_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "FrappeHR" "FRAPPE_HR_DATABASE_READONLYUSER=,FRAPPE_HR_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "FreshRSS" "FRESHRSS_DATABASE_READONLYUSER=,FRESHRSS_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Ghost" "GHOST_DATABASE_READONLYUSER=,GHOST_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Gitea" "GITEA_DATABASE_READONLYUSER=,GITEA_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Gitlab" "GITLAB_DATABASE_READONLYUSER=,GITLAB_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Guacamole" "GUACAMOLE_DATABASE_READONLYUSER=,GUACAMOLE_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "HomeAssistant" "HOMEASSISTANT_DATABASE_READONLYUSER=,HOMEASSISTANT_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Huginn" "HUGINN_DATABASE_READONLYUSER=,HUGINN_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Immich" "IMMICH_DATABASE_READONLYUSER=,IMMICH_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Invidious" "INVIDIOUS_DATABASE_READONLYUSER=,INVIDIOUS_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "InvoiceNinja" "INVOICENINJA_DATABASE_READONLYUSER=,INVOICENINJA_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "InvoiceShelf" "INVOICESHELF_DATABASE_READONLYUSER=,INVOICESHELF_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Kanboard" "KANBOARD_DATABASE_READONLYUSER=,KANBOARD_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Keila" "KEILA_DATABASE_READONLYUSER=,KEILA_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "KillBill" "KILLBILL_KB_DATABASE_READONLYUSER=,KILLBILL_KB_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "KillBill" "KILLBILL_KAUI_DATABASE_READONLYUSER=,KILLBILL_KAUI_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Linkwarden" "LINKWARDEN_DATABASE_READONLYUSER=,LINKWARDEN_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Mastodon" "MASTODON_DATABASE_READONLYUSER=,MASTODON_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Matomo" "MATOMO_DATABASE_READONLYUSER=,MATOMO_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Matrix" "MATRIX_DATABASE_READONLYUSER=,MATRIX_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Mealie" "MEALIE_DATABASE_READONLYUSER=,MEALIE_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "MeshCentral" "MESHCENTRAL_DATABASE_READONLYUSER=,MESHCENTRAL_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Metabase" "METABASE_DATABASE_READONLYUSER=,METABASE_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "MintHCM" "MINTHCM_DATABASE_READONLYUSER=,MINTHCM_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "n8n" "N8N_DATABASE_READONLYUSER=,N8N_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Nextcloud" "NEXTCLOUD_DATABASE_READONLYUSER=,NEXTCLOUD_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Odoo" "ODOO_DATABASE_READONLYUSER=,ODOO_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Ombi" "OMBI_DATABASE_READONLYUSER=,OMBI_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "OpenProject" "OPENPROJECT_DATABASE_READONLYUSER=,OPENPROJECT_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Paperless" "PAPERLESS_DATABASE_READONLYUSER=,PAPERLESS_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Pastefy" "PASTEFY_DATABASE_READONLYUSER=,PASTEFY_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "PeerTube" "PEERTUBE_DATABASE_READONLYUSER=,PEERTUBE_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Penpot" "PENPOT_DATABASE_READONLYUSER=,PENPOT_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "PhotoPrism" "PHOTOPRISM_DATABASE_READONLYUSER=,PHOTOPRISM_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Piped" "PIPED_DATABASE_READONLYUSER=,PIPED_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Pixelfed" "PIXELFED_DATABASE_READONLYUSER=,PIXELFED_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Rallly" "RALLLY_DATABASE_READONLYUSER=,RALLLY_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Shlink" "SHLINK_DATABASE_READONLYUSER=,SHLINK_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "StandardNotes" "STANDARDNOTES_DATABASE_READONLYUSER=,STANDARDNOTES_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "SpeedtestTrackerLocal" "SPEEDTEST_TRACKER_LOCAL_DATABASE_READONLYUSER=,SPEEDTEST_TRACKER_LOCAL_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "SpeedtestTrackerVPN" "SPEEDTEST_TRACKER_VPN_DATABASE_READONLYUSER=,SPEEDTEST_TRACKER_VPN_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Twenty" "TWENTY_DATABASE_READONLYUSER=,TWENTY_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Vaultwarden" "VAULTWARDEN_DATABASE_READONLYUSER=,VAULTWARDEN_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Wallabag" "WALLABAG_DATABASE_READONLYUSER=,WALLABAG_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Wikijs" "WIKIJS_DATABASE_READONLYUSER=$WIKIJS_DATABASE_READONLYUSER,WIKIJS_DATABASE_READONLYUSER_PASSWORD=$WIKIJS_DATABASE_READONLYUSER_PASSWORD" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Wordpress" "WORDPRESS_DATABASE_READONLYUSER=,WORDPRESS_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Yamtrack" "YAMTRACK_DATABASE_READONLYUSER=,YAMTRACK_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Zammad" "ZAMMAD_DATABASE_READONLYUSER=,ZAMMAD_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Zulip" "ZULIP_DATABASE_READONLYUSER=,ZULIP_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Taiga" "TAIGA_DATABASE_READONLYUSER=,TAIGA_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "DocuSeal" "DOCUSEAL_DATABASE_READONLYUSER=,DOCUSEAL_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "ControlR" "CONTROLR_DATABASE_READONLYUSER=,CONTROLR_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Akaunting" "AKAUNTING_DATABASE_READONLYUSER=,AKAUNTING_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Axelor" "AXELOR_DATABASE_READONLYUSER=,AXELOR_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Langflow" "LANGFLOW_DATABASE_READONLYUSER=,LANGFLOW_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "LibreChat" "LIBRECHAT_DATABASE_READONLYUSER=,LIBRECHAT_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "OpenWebUI" "OPENWEBUI_DATABASE_READONLYUSER=,OPENWEBUI_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Khoj" "KHOJ_DATABASE_READONLYUSER=,KHOJ_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "LobeChat" "LOBECHAT_DATABASE_READONLYUSER=,LOBECHAT_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "RAGFlow" "RAGFLOW_DATABASE_READONLYUSER=,RAGFLOW_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Dify" "DIFY_DATABASE_READONLYUSER=,DIFY_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Wekan" "WEKAN_DATABASE_READONLYUSER=,WEKAN_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "Revolt" "REVOLT_DATABASE_READONLYUSER=,REVOLT_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "OpenSign" "OPENSIGN_DATABASE_READONLYUSER=,OPENSIGN_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "LibreChat" "LIBRECHAT_MONGODB_READONLYUSER=,LIBRECHAT_MONGODB_READONLYUSER_PASSWORD=" $CONFIG_FILE false
 #ADD_NEW_ADD_SVC_CONFIG_HERE
   checkAddVarsToServiceConfig "Mailu" "MAILU_API_TOKEN=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "PhotoPrism" "PHOTOPRISM_INIT_ENV=false" $CONFIG_FILE false
@@ -72481,7 +72508,7 @@ OCR_PROVIDER=docling
 DOCLING_URL=http://docling-app:5001
 DOCLING_IMAGE_EXPORT_MODE=placeholder
 DOCLING_OCR_PIPELINE=standard
-DOCLING_OCR_ENGINE=easyocr
+DOCLING_OCR_ENGINE=rapidocr
 VISION_LLM_PROVIDER=openai
 VISION_LLM_MODEL=Vision
 OCR_PROCESS_MODE=image
@@ -73895,7 +73922,7 @@ function mfPaperlessV8AddGPT()
     echo "DOCLING_URL=http://docling-app:5001" >> $HOME/paperless.env
     echo "DOCLING_IMAGE_EXPORT_MODE=placeholder" >> $HOME/paperless.env
     echo "DOCLING_OCR_PIPELINE=standard" >> $HOME/paperless.env
-    echo "DOCLING_OCR_ENGINE=easyocr" >> $HOME/paperless.env
+    echo "DOCLING_OCR_ENGINE=rapidocr" >> $HOME/paperless.env
     echo "VISION_LLM_PROVIDER=openai" >> $HOME/paperless.env
     echo "VISION_LLM_MODEL=Vision" >> $HOME/paperless.env
     echo "OCR_PROCESS_MODE=image" >> $HOME/paperless.env
@@ -74040,7 +74067,7 @@ OCR_PROVIDER=docling
 DOCLING_URL=http://docling-app:5001
 DOCLING_IMAGE_EXPORT_MODE=placeholder
 DOCLING_OCR_PIPELINE=standard
-DOCLING_OCR_ENGINE=easyocr
+DOCLING_OCR_ENGINE=rapidocr
 VISION_LLM_PROVIDER=openai
 VISION_LLM_MODEL=Vision
 OCR_PROCESS_MODE=image
@@ -101079,7 +101106,7 @@ function installOpenWebUI()
   inner_block=$inner_block">>}"
   updateCaddyBlocks $SUB_OPENWEBUI_APP $MANAGETLS_OPENWEBUI_APP "$is_integrate_hshq" $NETDEFAULT_OPENWEBUI_APP "$inner_block"
   # Special Case Replacement
-  sed -i "s/#OWUI_FILES_REPLACE_LINE_1/header @owuiFiles >Content-Type \"text\/plain; charset=utf-8\"/" $HSHQ_STACKS_DIR/caddy-common/snippets/svcs.snip
+  sed -i "s/#OWUI_FILES_REPLACE_LINE_1/header @owuiFiles >-X-Content-Type-Options/" $HSHQ_STACKS_DIR/caddy-common/snippets/svcs.snip
   sed -i "s/#OWUI_FILES_REPLACE_LINE_2/header @owuiFiles >Content-Disposition \"inline\"/" $HSHQ_STACKS_DIR/caddy-common/snippets/svcs.snip
   sed -i "s/#OWUI_FILES_REPLACE_LINE_3/header @owuiFiles >Cache-Control \"no-store, no-cache, must-revalidate, max-age=0\"/" $HSHQ_STACKS_DIR/caddy-common/snippets/svcs.snip
   insertSubAuthelia $SUB_OPENWEBUI_APP.$HOMESERVER_DOMAIN bypass
@@ -101211,6 +101238,11 @@ services:
       - no-new-privileges:true
     depends_on:
       - openwebui-db
+    mem_limit: 4G
+    memswap_limit: 4G
+    mem_reservation: 2g
+    cpus: 8
+    pids_limit: 1024
     networks:
       - int-openwebui-net
       - dock-ext-net
@@ -101233,6 +101265,12 @@ services:
       - int-openwebui-net
       - dock-aipriv-net
       - dock-ext-net
+    mem_limit: 8G
+    memswap_limit: 8G
+    mem_reservation: 2g
+    cpus: 8
+    pids_limit: 2048
+    shm_size: 2g
     volumes:
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
@@ -122269,8 +122307,8 @@ ENTITY_EXTRACTION_USE_JSON=true
 LIGHTRAG_PARSER=*:docling-iteP;*:native-teP;*:legacy-R
 DOCLING_ENDPOINT=http://docling-app:5001
 DOCLING_DO_OCR=true
-DOCLING_FORCE_OCR=true
-DOCLING_OCR_ENGINE=auto
+DOCLING_FORCE_OCR=false
+DOCLING_OCR_ENGINE=rapidocr
 DOCLING_OCR_PRESET=auto
 DOCLING_OCR_LANG=en
 DOCLING_DO_FORMULA_ENRICHMENT=true
@@ -123201,156 +123239,7 @@ description: "Lowers the CRS inbound anomaly threshold to 1 so ANY CRS rule matc
 seclang_rules:
   - SecAction "id:8000001,phase:1,pass,nolog,t:none,setvar:'tx.inbound_anomaly_score_threshold=1'"
 EOFMT
-  cat <<EOFMT > $HSHQ_STACKS_DIR/crowdsec/hshq-config.conf
-# =====================================================================
-# HSHQ CRS / AppSec overrides — WAF exceptions (single file)
-#
-# Loaded by the \`crowdsecurity/crs\` appsec rule through the glob
-# crs-plugins/*/*-config.conf, in BOTH the in-band and out-of-band
-# engines, BEFORE the CRS rules. Everything below runs for the current
-# request only (ctl:...) — nothing is removed globally.
-#
-# Global section: extend the CRS method / content-type allow-lists,
-# exempt \`data:\` URIs and empty Accept headers, and drop two universally
-# benign protocol rules (920180 WARNING, 920340 NOTICE).
-#
-# Per-host section: FIELD-SCOPED exceptions. \`ctl:ruleRemoveTargetById\`
-# keeps the CRS rule active for the host and exempts only the request
-# variables where legitimate application content trips it. Where the
-# matching variable has a dynamic name (JSON arrays, request-scoped ids),
-# the whole ARGS collection is exempted for that specific rule id.
-# Scoped by SERVER_NAME (the request Host).
-#
-# PROBE BEFORE TRUSTING: confirm \`ruleRemoveTargetById\` matching for the
-# nested-JSON targets against a live engine, and re-run test-waf.sh to
-# confirm real payloads still fire on the un-exempted variables.
-# =====================================================================
-
-SecAction "id:900001,phase:1,pass,nolog,t:none,setvar:'tx.allowed_methods=GET HEAD POST OPTIONS PUT PATCH DELETE PROPFIND PROPPATCH MKCOL COPY MOVE LOCK UNLOCK REPORT SEARCH'"
-
-SecAction "id:900002,phase:1,pass,nolog,t:none,setvar:'tx.allowed_request_content_type=|application/x-www-form-urlencoded| |multipart/form-data| |multipart/related| |multipart/byteranges| |text/xml| |application/xml| |application/soap+xml| |application/json| |application/cloudevents+json| |application/cloudevents-batch+json| |text/plain| |text/calendar| |application/octet-stream| |application/offset+octet-stream| |application/dns-message| |application/x-protobuf| |application/grpc| |application/grpc+proto| |application/grpc-web| |application/grpc-web+proto| |application/grpc-web-text| |application/x-ndjson| |application/ndjson| |application/activity+json| |application/ld+json| |application/x-git-upload-pack-request| |application/x-git-receive-pack-request| |application/x-git-upload-pack-result| |application/x-git-receive-pack-result| |application/vnd.git-lfs+json| |application/pdf| |application/graphql| |application/graphql-response+json| |application/csp-report| |application/reports+json| |text/event-stream| |image/jpeg| |image/png| |image/webp| |image/gif| |image/svg+xml| |image/avif| |image/bmp| |image/tiff|'"
-
-SecRule ARGS "@rx ^data:" "id:900010,phase:2,pass,nolog,ctl:ruleRemoveById=932235,ctl:ruleRemoveById=934170,ctl:ruleRemoveById=941100,ctl:ruleRemoveById=941130,ctl:ruleRemoveById=941170"
-
-SecRule REQUEST_HEADERS:Accept "@rx ^\$" "id:900020,phase:1,pass,nolog,ctl:ruleRemoveById=920310,ctl:ruleRemoveById=920311,ctl:ruleRemoveById=920600"
-
-SecAction "id:900030,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=920180,ctl:ruleRemoveById=920340"
-
-SecRule SERVER_NAME "@rx ^$SUB_TWENTY\." "id:9101001,phase:1,pass,nolog,ctl:ruleRemoveTargetById=932230;ARGS:json.query,ctl:ruleRemoveTargetById=932235;ARGS:json.query,ctl:ruleRemoveTargetById=932260;ARGS:json.query,ctl:ruleRemoveTargetById=932370;ARGS:json.query,ctl:ruleRemoveTargetById=932115;ARGS:json.query,ctl:ruleRemoveTargetById=932125;ARGS:json.query,ctl:ruleRemoveTargetById=942290;ARGS:json.query"
-
-SecRule SERVER_NAME "@rx ^$SUB_WIKIJS\." "id:9101002,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
-
-SecRule SERVER_NAME "@rx ^$SUB_BESZEL_APP\." "id:9101003,phase:1,pass,nolog,ctl:ruleRemoveTargetById=942100;ARGS"
-
-SecRule SERVER_NAME "@rx ^$SUB_GRAFANA\." "id:9101004,phase:1,pass,nolog,ctl:ruleRemoveTargetById=942100;ARGS"
-
-SecRule SERVER_NAME "@rx ^$SUB_WAZUH\." "id:9101005,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:json.attributes.fields,ctl:ruleRemoveTargetById=934100;ARGS:json.attributes.fields"
-
-SecRule SERVER_NAME "@rx ^$SUB_PORTAINER\." "id:9101006,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:filters"
-
-SecRule SERVER_NAME "@rx ^$SUB_DOCLING_APP\." "id:9101007,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS"
-
-SecRule SERVER_NAME "@rx ^($SUB_IVBOX_COMFYUI_API|$SUB_IVBOX_COMFYUI_WEB)\." "id:9101008,phase:1,pass,nolog,ctl:ruleRemoveTargetById=942151;ARGS"
-
-SecRule SERVER_NAME "@rx ^$SUB_DUPLICATI\." "id:9101009,phase:1,pass,nolog,ctl:ruleRemoveTargetById=933120;ARGS:json.--send-mail-url"
-
-SecRule SERVER_NAME "@rx ^$SUB_NEXTCLOUD\." "id:9101100,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
-    SecRule REQUEST_URI "@rx ^/remote\.php/dav/"
-
-SecRule SERVER_NAME "@rx ^$SUB_NEXTCLOUD\." "id:9101101,phase:1,pass,nolog,ctl:ruleRemoveTargetById=932260;ARGS:requesttoken"
-
-SecRule SERVER_NAME "@rx ^$SUB_NEXTCLOUD\." "id:9102004,phase:1,pass,nolog,t:none,chain"
-    SecRule REQUEST_URI "@rx ^/apps/mail/api/avatars/url/" "ctl:ruleRemoveById=920440"
-
-SecRule SERVER_NAME "@rx ^$SUB_OPENWEBUI_APP\." "id:9101200,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
-
-SecRule SERVER_NAME "@rx ^$SUB_OPENNOTEBOOK_APP\." "id:9101300,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
-
-SecRule SERVER_NAME "@rx ^$SUB_OPENCODE_CODESERVER\." "id:9101400,phase:1,pass,nolog,ctl:ruleRemoveTargetById=932260;ARGS:path"
-
-SecRule SERVER_NAME "@rx ^($SUB_EXCALIDRAW_WEB|$SUB_EXCALIDRAW_AI)\." "id:9101500,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
-
-SecRule SERVER_NAME "@rx ^($SUB_INSANELYFASTWHISPER_API|$SUB_INSANELYFASTWHISPER_APP)\." "id:9101600,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:/^json\.data\./"
-
-SecRule SERVER_NAME "@rx ^$SUB_LITELLM_APP\." "id:9101700,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:json.litellm_params.api_base,ctl:ruleRemoveTargetById=932260;ARGS:/^json\.object_permission\.mcp_tool_permissions\./"
-
-SecRule SERVER_NAME "@rx ^$SUB_LITELLM_APP\." "id:9101701,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
-
-SecRule SERVER_NAME "@rx ^($SUB_WHITEBOARDRT_WEB|$SUB_WHITEBOARDRT_AGENT)\." "id:9101800,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
-
-SecRule SERVER_NAME "@rx ^($SUB_HALOSPEAK_API|$SUB_HALOSPEAK_APP)\." "id:9101900,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:/^json\.data\./"
-
-SecRule SERVER_NAME "@rx ^$SUB_RAGFLOW\." "id:9102001,phase:1,pass,nolog,ctl:ruleRemoveTargetById=932260;ARGS:type"
-
-SecRule SERVER_NAME "@rx ^$SUB_RAGFLOW\." "id:9102002,phase:1,pass,nolog,ctl:ruleRemoveTargetById=941100;ARGS:/^json\.dsl\./"
-
-SecRule SERVER_NAME "@rx ^$SUB_SQLPAD\." "id:9102003,phase:1,pass,nolog,ctl:ruleRemoveTargetById=942100;ARGS:json.batchText,ctl:ruleRemoveTargetById=933120;ARGS:json.batchText"
-
-SecRule SERVER_NAME "@rx ^$SUB_MAILU\." "id:9102005,phase:1,pass,nolog,t:none,chain"
-    SecRule REQUEST_URI "@rx ^/admin/(user/(list|edit|usersettings)|domain/details)/" "ctl:ruleRemoveById=920440"
-
-SecRule SERVER_NAME "@rx ^$SUB_WORDPRESS\." "id:9102100,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=920450"
-
-SecRule SERVER_NAME "@rx ^$SUB_WORDPRESS\." "id:9102101,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
-    SecRule REQUEST_URI "@rx ^/wp-json/"
-
-SecRule SERVER_NAME "@rx ^$SUB_WORDPRESS\." "id:9102102,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
-    SecRule REQUEST_URI "@rx ^/wp-admin/admin-ajax\.php"
-
-SecRule REQUEST_FILENAME "@rx ^/(?:assets|static|build|dist|_next|_nuxt|bundles?|chunks|fonts|media|js|css|scripts)/" "id:9103000,phase:1,pass,nolog,t:none,chain"
-    SecRule REQUEST_FILENAME "@rx \.(?:js|mjs|css|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)\$" "ctl:ruleRemoveTargetById=930130;REQUEST_FILENAME"
-
-SecRule REQUEST_FILENAME "@rx [-.][A-Za-z0-9_-]{6,}\.(?:js|mjs|css|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)\$" "id:9103001,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetById=930130;REQUEST_FILENAME"
-
-EOFMT
-  cat <<EOFMT > $HSHQ_STACKS_DIR/crowdsec/hshq-behavior.yaml
-# =====================================================================
-# HSHQ behavioural-scenario whitelist
-#
-# Destination in container:
-#   /etc/crowdsec/parsers/s02-enrich/hshq-behavior.yaml
-#
-# SCOPE: LOG SCENARIOS ONLY. A parser-stage whitelist that drops events
-# before the log-based scenarios run (http-crawl-non_statics, http-probing,
-# brute-force, ...). It does NOT touch the WAF (CRS/AppSec), which lives
-# in hshq-config.conf.
-#
-# Expressions currently enabled:
-#   1. Successful API / SPA polling bursts that trip
-#      crowdsecurity/http-crawl-non_statics (e.g. the Syncthing web UI
-#      polling /rest/*). 200 GET/HEAD on the well-known API prefixes only;
-#      scan-style traffic (400/403/404) and POST login brute force are left
-#      intact.
-#   2. The Guacamole API session-tunnel 404s.
-#   3. The relay's internal ACME client traffic to the local CA
-#      (source IP $RELAYSERVER_WG_SV_IP, host $SUB_CADDY.$HOMESERVER_DOMAIN, /acme/*).
-#      This is the relay's own certificate renewal, not a forwarded client;
-#      external clients never match this because their source IP is real.
-#
-# The previously-considered media-404 and Basic-auth-retry whitelists are
-# intentionally NOT included.
-# =====================================================================
-name: hshq/behavior
-description: "Whitelist benign successful API/SPA polling so it does not trip the behavioural scenarios"
-whitelist:
-  reason: "benign API/SPA polling, Guacamole tunnel 404s, and relay ACME traffic"
-  expression:
-    - >-
-      evt.Meta.service == 'http' &&
-      evt.Meta.http_status == '200' &&
-      evt.Parsed.verb in ['GET', 'HEAD'] &&
-      evt.Meta.http_path matches '(?i)^/(api|rest|graphql|gql|socket[.]io|notifications|_matrix|ocs|remote[.]php|public[.]php|[.]well-known)'
-    - >-
-      evt.Meta.service == 'http' &&
-      evt.Meta.http_status == '404' &&
-      evt.Meta.target_fqdn == '$SUB_GUACAMOLE.$HOMESERVER_DOMAIN' &&
-      evt.Parsed.verb in ['GET', 'HEAD'] &&
-      evt.Meta.http_path matches '^/guacamole/api/session/tunnels/'
-    - >-
-      evt.Meta.target_fqdn == '$SUB_WORDPRESS.$HOMESERVER_DOMAIN' &&
-      evt.Meta.http_status in ['404', '403'] &&
-      evt.Meta.http_path matches '^/(wp-json|wp-admin)'
-EOFMT
+  outputExceptionsCrowdSec
   cat <<EOFMT > $HSHQ_STACKS_DIR/crowdsec/notifications/email.yaml
 type: email
 name: email_alert
@@ -123680,6 +123569,174 @@ EOFMT
 EOFMT
     sed -i "/^#INSERT_RS_IP_BYPASS_HERE$/s//name: relay_alert_no_ban\nfilters:\n  - Alert.GetScope() == \"Ip\" \&\& Alert.GetValue() == \"$RELAYSERVER_WG_SV_IP\"\nnotifications:\n  - email_alert\n  - baseline_file\non_success: break\n---/" "$HSHQ_STACKS_DIR/crowdsec/modes/enforce/profiles.yaml"
   fi
+}
+
+function outputExceptionsCrowdSec()
+{
+  cat <<EOFMT > $HSHQ_STACKS_DIR/crowdsec/hshq-config.conf
+# =====================================================================
+# HSHQ CRS / AppSec overrides — WAF exceptions (single file)
+#
+# Loaded by the \`crowdsecurity/crs\` appsec rule through the glob
+# crs-plugins/*/*-config.conf, in BOTH the in-band and out-of-band
+# engines, BEFORE the CRS rules. Everything below runs for the current
+# request only (ctl:...) — nothing is removed globally.
+#
+# Global section: extend the CRS method / content-type allow-lists,
+# exempt \`data:\` URIs and empty Accept headers, and drop two universally
+# benign protocol rules (920180 WARNING, 920340 NOTICE).
+#
+# Per-host section: FIELD-SCOPED exceptions. \`ctl:ruleRemoveTargetById\`
+# keeps the CRS rule active for the host and exempts only the request
+# variables where legitimate application content trips it. Where the
+# matching variable has a dynamic name (JSON arrays, request-scoped ids),
+# the whole ARGS collection is exempted for that specific rule id.
+# Scoped by SERVER_NAME (the request Host).
+#
+# PROBE BEFORE TRUSTING: confirm \`ruleRemoveTargetById\` matching for the
+# nested-JSON targets against a live engine, and re-run test-waf.sh to
+# confirm real payloads still fire on the un-exempted variables.
+# =====================================================================
+
+SecAction "id:900001,phase:1,pass,nolog,t:none,setvar:'tx.allowed_methods=GET HEAD POST OPTIONS PUT PATCH DELETE PROPFIND PROPPATCH MKCOL COPY MOVE LOCK UNLOCK REPORT SEARCH'"
+
+SecAction "id:900002,phase:1,pass,nolog,t:none,setvar:'tx.allowed_request_content_type=|application/x-www-form-urlencoded| |multipart/form-data| |multipart/related| |multipart/byteranges| |text/xml| |application/xml| |application/soap+xml| |application/json| |application/cloudevents+json| |application/cloudevents-batch+json| |text/plain| |text/calendar| |application/octet-stream| |application/offset+octet-stream| |application/dns-message| |application/x-protobuf| |application/grpc| |application/grpc+proto| |application/grpc-web| |application/grpc-web+proto| |application/grpc-web-text| |application/x-ndjson| |application/ndjson| |application/activity+json| |application/ld+json| |application/x-git-upload-pack-request| |application/x-git-receive-pack-request| |application/x-git-upload-pack-result| |application/x-git-receive-pack-result| |application/vnd.git-lfs+json| |application/pdf| |application/graphql| |application/graphql-response+json| |application/csp-report| |application/reports+json| |text/event-stream| |image/jpeg| |image/png| |image/webp| |image/gif| |image/svg+xml| |image/avif| |image/bmp| |image/tiff|'"
+
+SecRule ARGS "@rx ^data:" "id:900010,phase:2,pass,nolog,ctl:ruleRemoveById=932235,ctl:ruleRemoveById=934170,ctl:ruleRemoveById=941100,ctl:ruleRemoveById=941130,ctl:ruleRemoveById=941170"
+
+SecRule REQUEST_HEADERS:Accept "@rx ^\$" "id:900020,phase:1,pass,nolog,ctl:ruleRemoveById=920310,ctl:ruleRemoveById=920311,ctl:ruleRemoveById=920600"
+
+SecAction "id:900030,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=920180,ctl:ruleRemoveById=920340"
+
+SecAction "id:9103003,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetById=942290;REQUEST_COOKIES"
+
+SecRule SERVER_NAME "@rx ^$SUB_TWENTY\." "id:9101001,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:json.query"
+
+SecRule SERVER_NAME "@rx ^$SUB_WIKIJS\." "id:9101002,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
+
+SecRule SERVER_NAME "@rx ^$SUB_BESZEL_APP\." "id:9101003,phase:1,pass,nolog,ctl:ruleRemoveTargetById=942100;ARGS"
+
+SecRule SERVER_NAME "@rx ^$SUB_GRAFANA\." "id:9101004,phase:1,pass,nolog,ctl:ruleRemoveTargetById=942100;ARGS"
+
+SecRule SERVER_NAME "@rx ^$SUB_WAZUH\." "id:9101005,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:json.attributes.fields,ctl:ruleRemoveTargetById=934100;ARGS:json.attributes.fields"
+
+SecRule SERVER_NAME "@rx ^$SUB_PORTAINER\." "id:9101006,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:filters"
+
+SecRule SERVER_NAME "@rx ^$SUB_DOCLING_APP\." "id:9101007,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS"
+
+SecRule SERVER_NAME "@rx ^($SUB_IVBOX_COMFYUI_API|$SUB_IVBOX_COMFYUI_WEB)\." "id:9101008,phase:1,pass,nolog,ctl:ruleRemoveTargetById=942151;ARGS"
+
+SecRule SERVER_NAME "@rx ^$SUB_DUPLICATI\." "id:9101009,phase:1,pass,nolog,ctl:ruleRemoveTargetById=933120;ARGS:json.--send-mail-url"
+
+SecRule SERVER_NAME "@rx ^$SUB_NEXTCLOUD\." "id:9101100,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
+    SecRule REQUEST_URI "@rx ^/remote\.php/dav/"
+
+SecRule SERVER_NAME "@rx ^$SUB_NEXTCLOUD\." "id:9101101,phase:1,pass,nolog,ctl:ruleRemoveTargetById=932260;ARGS:requesttoken"
+
+SecRule SERVER_NAME "@rx ^$SUB_NEXTCLOUD\." "id:9102004,phase:1,pass,nolog,t:none,chain"
+    SecRule REQUEST_URI "@rx ^/apps/mail/api/avatars/url/" "ctl:ruleRemoveById=920440"
+
+SecRule SERVER_NAME "@rx ^$SUB_OPENWEBUI_APP\." "id:9101200,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
+
+SecRule SERVER_NAME "@rx ^$SUB_OPENNOTEBOOK_APP\." "id:9101300,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
+
+SecRule SERVER_NAME "@rx ^$SUB_OPENCODE_CODESERVER\." "id:9101400,phase:1,pass,nolog,ctl:ruleRemoveTargetById=932260;ARGS:path"
+
+SecRule SERVER_NAME "@rx ^($SUB_EXCALIDRAW_WEB|$SUB_EXCALIDRAW_AI)\." "id:9101500,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
+
+SecRule SERVER_NAME "@rx ^($SUB_INSANELYFASTWHISPER_API|$SUB_INSANELYFASTWHISPER_APP)\." "id:9101600,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:/^json\.data\./"
+
+SecRule SERVER_NAME "@rx ^$SUB_LITELLM_APP\." "id:9101700,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:json.litellm_params.api_base,ctl:ruleRemoveTargetById=932260;ARGS:/^json\.object_permission\.mcp_tool_permissions\./"
+
+SecRule SERVER_NAME "@rx ^$SUB_LITELLM_APP\." "id:9101701,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
+
+SecRule SERVER_NAME "@rx ^($SUB_WHITEBOARDRT_WEB|$SUB_WHITEBOARDRT_AGENT)\." "id:9101800,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
+
+SecRule SERVER_NAME "@rx ^($SUB_HALOSPEAK_API|$SUB_HALOSPEAK_APP)\." "id:9101900,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:/^json\.data\./"
+
+SecRule SERVER_NAME "@rx ^$SUB_RAGFLOW\." "id:9102001,phase:1,pass,nolog,ctl:ruleRemoveTargetById=932260;ARGS:type"
+
+SecRule SERVER_NAME "@rx ^$SUB_RAGFLOW\." "id:9102002,phase:1,pass,nolog,ctl:ruleRemoveTargetById=941100;ARGS:/^json\.dsl\./"
+
+SecRule SERVER_NAME "@rx ^$SUB_SQLPAD\." "id:9102003,phase:1,pass,nolog,ctl:ruleRemoveTargetById=942100;ARGS:json.batchText,ctl:ruleRemoveTargetById=933120;ARGS:json.batchText"
+
+SecRule SERVER_NAME "@rx ^$SUB_MAILU\." "id:9102005,phase:1,pass,nolog,t:none,chain"
+    SecRule REQUEST_URI "@rx ^/admin/(user/(list|edit|usersettings)|domain/details)/" "ctl:ruleRemoveById=920440"
+
+SecRule SERVER_NAME "@rx ^$SUB_WORDPRESS\." "id:9102100,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=920450"
+
+SecRule SERVER_NAME "@rx ^$SUB_WORDPRESS\." "id:9102101,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
+    SecRule REQUEST_URI "@rx ^/wp-json/"
+
+SecRule SERVER_NAME "@rx ^$SUB_WORDPRESS\." "id:9102102,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
+    SecRule REQUEST_URI "@rx ^/wp-admin/admin-ajax\.php"
+
+SecRule REQUEST_FILENAME "@rx ^/(?:assets|static|build|dist|_next|_nuxt|bundles?|chunks|fonts|media|js|css|scripts)/" "id:9103000,phase:1,pass,nolog,t:none,chain"
+    SecRule REQUEST_FILENAME "@rx \.(?:js|mjs|css|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)\$" "ctl:ruleRemoveTargetById=930130;REQUEST_FILENAME"
+
+SecRule REQUEST_FILENAME "@rx [-.][A-Za-z0-9_-]{6,}\.(?:js|mjs|css|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)\$" "id:9103001,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetById=930130;REQUEST_FILENAME"
+
+EOFMT
+  cat <<EOFMT > $HSHQ_STACKS_DIR/crowdsec/hshq-behavior.yaml
+# =====================================================================
+# HSHQ behavioural-scenario whitelist
+#
+# Destination in container:
+#   /etc/crowdsec/parsers/s02-enrich/hshq-behavior.yaml
+#
+# SCOPE: LOG SCENARIOS ONLY. A parser-stage whitelist that drops events
+# before the log-based scenarios run (http-crawl-non_statics, http-probing,
+# brute-force, ...). It does NOT touch the WAF (CRS/AppSec), which lives
+# in hshq-config.conf.
+#
+# Expressions currently enabled:
+#   1. Successful API / SPA polling bursts that trip
+#      crowdsecurity/http-crawl-non_statics (e.g. the Syncthing web UI
+#      polling /rest/*). 200 GET/HEAD on the well-known API prefixes only;
+#      scan-style traffic (400/403/404) and POST login brute force are left
+#      intact.
+#   2. The Guacamole API session-tunnel 404s.
+#   3. The relay's internal ACME client traffic to the local CA
+#      (source IP $RELAYSERVER_WG_SV_IP, host $SUB_CADDY.$HOMESERVER_DOMAIN, /acme/*).
+#      This is the relay's own certificate renewal, not a forwarded client;
+#      external clients never match this because their source IP is real.
+#
+# The previously-considered media-404 and Basic-auth-retry whitelists are
+# intentionally NOT included.
+# =====================================================================
+name: hshq/behavior
+description: "Whitelist benign successful API/SPA polling so it does not trip the behavioural scenarios"
+whitelist:
+  reason: "benign API/SPA polling, Guacamole tunnel 404s, and relay ACME traffic"
+  expression:
+    - >-
+      evt.Meta.service == 'http' &&
+      evt.Meta.http_status == '200' &&
+      evt.Parsed.verb in ['GET', 'HEAD'] &&
+      evt.Meta.http_path matches '(?i)^/(api|rest|graphql|gql|socket[.]io|notifications|_matrix|ocs|remote[.]php|public[.]php|[.]well-known)'
+    - >-
+      evt.Meta.service == 'http' &&
+      evt.Meta.http_status == '404' &&
+      evt.Meta.target_fqdn == '$SUB_GUACAMOLE.$HOMESERVER_DOMAIN' &&
+      evt.Parsed.verb in ['GET', 'HEAD'] &&
+      evt.Meta.http_path matches '^/guacamole/api/session/tunnels/'
+    - >-
+      evt.Meta.target_fqdn == '$SUB_WORDPRESS.$HOMESERVER_DOMAIN' &&
+      evt.Meta.http_status in ['404', '403'] &&
+      evt.Meta.http_path matches '^/(wp-json|wp-admin)'
+EOFMT
+}
+
+function updateCrowdSecExceptions()
+{
+  set +e
+  docker ps | grep -q crowdsec-app > /dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    return
+  fi
+  outputExceptionsCrowdSec
+  startStopStack crowdsec stop
+  startStopStack crowdsec start
 }
 
 function performUpdateCrowdSec()
@@ -125158,7 +125215,7 @@ function installCalDiy()
   updateCaddyBlocks $SUB_CALDIY_APP $MANAGETLS_CALDIY_APP "$is_integrate_hshq" $NETDEFAULT_CALDIY_APP "$inner_block"
   insertSubAuthelia $SUB_CALDIY_APP.$HOMESERVER_DOMAIN bypass
   if ! [ "$is_integrate_hshq" = "false" ]; then
-    insertEnableSvcAll caldiy "$FMLNAME_CALDIY_APP" $USERTYPE_CALDIY_APP "https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN" "caldiy.png" "$(getHeimdallOrderFromSub $SUB_CALDIY_APP $USERTYPE_CALDIY_APP)"
+    insertEnableSvcHeimdall caldiy "$FMLNAME_CALDIY_APP" $USERTYPE_CALDIY_APP "https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN" "caldiy.png" "$(getHeimdallOrderFromSub $SUB_CALDIY_APP $USERTYPE_CALDIY_APP)"
     restartAllCaddyContainers
     checkAddDBConnection true caldiy "$FMLNAME_CALDIY_APP" postgres caldiy-db $CALDIY_DATABASE_NAME $CALDIY_DATABASE_USER $CALDIY_DATABASE_USER_PASSWORD
   fi
@@ -126012,8 +126069,8 @@ function outputAllScriptServerScripts()
   hs_new_decrypt_password_prompt="Getting new config decrypt password..."
   hs_confirm_decrypt_password_prompt="Confirming new config decrypt password..."
   password_regex="^[a-zA-Z0-9(~!@#%^&*_+=<>?.,)-]+$"
-  password_regex_w_min8="^(?=.*[A-Z])(?=.*[a-z])(?=.*\\d)[a-zA-Z0-9()~!@#%^&*_+=<>?.,-]{8,}$"
-  password_regex_w_min16="^(?=.*[A-Z])(?=.*[a-z])(?=.*\\d)[a-zA-Z0-9()~!@#%^&*_+=<>?.,-]{16,}$"
+  password_regex_w_min8="^(?=.*[A-Z])(?=.*[a-z])(?=.*\\\\d)[a-zA-Z0-9()~!@#%^&*_+=<>?.,-]{8,}$"
+  password_regex_w_min16="^(?=.*[A-Z])(?=.*[a-z])(?=.*\\\\d)[a-zA-Z0-9()~!@#%^&*_+=<>?.,-]{16,}$"
   password_text_description_w_min8="Must be upper/lower letters, numbers, and/or ()~!@#%^&*_+=<>?.,- (>=8 chars)"
   password_text_description_w_min16="Must be upper/lower letters, numbers, and/or ()~!@#%^&*_+=<>?.,- (>=16 chars)"
   password_min_len=8
