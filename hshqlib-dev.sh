@@ -21438,6 +21438,12 @@ function checkUpdateVersion()
     HSHQ_VERSION=252
     updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
   fi
+  if [ $HSHQ_VERSION -lt 253 ]; then
+    echo "Updating to Version 253..."
+    version253Update
+    HSHQ_VERSION=253
+    updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
+  fi
   if [ $HSHQ_VERSION -lt $HSHQ_LIB_SCRIPT_VERSION ]; then
     echo "Updating to Version $HSHQ_LIB_SCRIPT_VERSION..."
     HSHQ_VERSION=$HSHQ_LIB_SCRIPT_VERSION
@@ -24918,6 +24924,11 @@ EOFSC
 }
 
 function version252Update()
+{
+  updateCrowdSecExceptions
+}
+
+function version253Update()
 {
   updateCrowdSecExceptions
 }
@@ -119768,6 +119779,7 @@ HERMES_MODEL=LongContext
 HERMES_PROVIDER=custom
 CUSTOM_API_KEY=$LITELLM_AUTH_KEY
 TIRITH_ENABLED=false
+HERMES_WEBUI_SKIP_ONBOARDING=1
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/hermes-agent/config/config.yaml
 model:
@@ -123776,6 +123788,11 @@ SecRule REQUEST_FILENAME "@rx ^/(?:assets|static|build|dist|_next|_nuxt|bundles?
 SecRule REQUEST_FILENAME "@rx [-.][A-Za-z0-9_-]{6,}\.(?:js|mjs|css|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)\$" "id:9103001,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetById=930130;REQUEST_FILENAME"
 
 SecRule SERVER_NAME "@rx ^$SUB_PRESENTON_APP\." "id:9102300,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
+    SecRule REQUEST_URI "@rx ^/api/"
+
+SecAction "id:9103004,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetById=930120;ARGS_NAMES:/^json\./"
+
+SecRule SERVER_NAME "@rx ^$SUB_HERMES_AGENT_WEBUI\." "id:9102400,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
     SecRule REQUEST_URI "@rx ^/api/"
 
 EOFMT
