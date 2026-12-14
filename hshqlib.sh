@@ -1,5 +1,5 @@
 #!/bin/bash
-HSHQ_LIB_SCRIPT_VERSION=252
+HSHQ_LIB_SCRIPT_VERSION=253
 LOG_LEVEL=info
 
 # Copyright (C) 2023 HomeServerHQ <drdoug@homeserverhq.com>
@@ -21438,6 +21438,12 @@ function checkUpdateVersion()
     HSHQ_VERSION=252
     updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
   fi
+  if [ $HSHQ_VERSION -lt 253 ]; then
+    echo "Updating to Version 253..."
+    version253Update
+    HSHQ_VERSION=253
+    updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
+  fi
   if [ $HSHQ_VERSION -lt $HSHQ_LIB_SCRIPT_VERSION ]; then
     echo "Updating to Version $HSHQ_LIB_SCRIPT_VERSION..."
     HSHQ_VERSION=$HSHQ_LIB_SCRIPT_VERSION
@@ -24918,6 +24924,11 @@ EOFSC
 }
 
 function version252Update()
+{
+  updateCrowdSecExceptions
+}
+
+function version253Update()
 {
   updateCrowdSecExceptions
 }
@@ -30911,7 +30922,8 @@ EOFIM
         --arg presenton_api_key "$newuser_presenton_api_key" \
         --arg twenty_api_key "$newuser_twenty_api_key" \
         --arg ragflow_api_key "$newuser_ragflow_api_key" \
-        '{immich_api_key: $immich_api_key, nextcloud_api_key: $nextcloud_api_key, paperless_api_key: $paperless_api_key, opennotebook_api_key: $opennotebook_api_key, linkwarden_api_key: $linkwarden_api_key, hedgedoc_api_key: $hedgedoc_api_key, mealie_api_key: $mealie_api_key, presenton_api_key: $presenton_api_key, twenty_api_key: $twenty_api_key, ragflow_api_key: $ragflow_api_key}')
+        --arg biblecr_api_key "$BIBLECR_API_KEY" \
+        '{immich_api_key: $immich_api_key, nextcloud_api_key: $nextcloud_api_key, paperless_api_key: $paperless_api_key, opennotebook_api_key: $opennotebook_api_key, linkwarden_api_key: $linkwarden_api_key, hedgedoc_api_key: $hedgedoc_api_key, mealie_api_key: $mealie_api_key, presenton_api_key: $presenton_api_key, twenty_api_key: $twenty_api_key, ragflow_api_key: $ragflow_api_key, biblecr_api_key: $biblecr_api_key}')
     curl -s -X POST "https://$SUB_OPENWEBUI_APP.$HOMESERVER_DOMAIN/api/v1/tools/id/mcpkeyvault_tool/valves/user/update" -H "Authorization: Bearer $OPENWEBUI_PU_API_KEY" -H "Content-Type: application/json" -d "$jsonbody" > /dev/null 2>&1
     docker exec openwebui-db bash -lc "PGPASSWORD=\"\$POSTGRES_PASSWORD\" psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -v ON_ERROR_STOP=1 -c \"INSERT INTO access_grant (id, resource_type, resource_id, principal_type, principal_id, permission, created_at) VALUES (gen_random_uuid()::text, 'knowledge', '$AUTOKB_PKB_REMOTE_TARGET_ID', 'user', '$OPENWEBUI_PU_UUID', 'read', EXTRACT(EPOCH FROM NOW())::bigint);\""
   fi
@@ -31005,6 +31017,7 @@ function addPrimaryUserNextcloud()
   fi
   docker exec -u www-data nextcloud-app php occ mail:account:create "$addUserNext_uid" "$addUserNext_proper" "$addUserNext_email" "mailu-front" 993 ssl "$addUserNext_email" "$addUserNext_emailpw" "mailu-front" 465 ssl "$addUserNext_email" "$addUserNext_emailpw" > /dev/null 2>&1
   docker exec -u www-data nextcloud-app php occ mail:repair:tags > /dev/null 2>&1
+  docker exec -u www-data nextcloud-app php occ user:setting "$addUserNext_uid" mail tag-classified-messages false > /dev/null 2>&1
   newuser_nextcloud_app_password=$(docker exec -u www-data -e NC_PASS="$addUserNext_password" nextcloud-app php occ user:auth-tokens:add --name="HSHQ" --password-from-env "$addUserNext_uid" | tail -n 1)
 }
 
@@ -32701,6 +32714,10 @@ function loadPinnedDockerImages()
   IMG_SECRETSANTA_APP=hshq/secretsanta:v1
   IMG_CALDIY_APP=ghcr.io/homeserverhq/cal.diy-app:v6.2.0.1
   IMG_CALDIY_API=ghcr.io/homeserverhq/cal.diy-api:v6.2.0.1
+  IMG_BIBLECR_APP=ghcr.io/homeserverhq/bible-cross-references-app:v0.1
+  IMG_BIBLECR_MCP=ghcr.io/homeserverhq/bible-cross-references-mcp:v0.1
+  IMG_ARTCRAFT_APP=mirror.gcr.io/linuxserver/craft-apps:v0.24.6-ls28
+  IMG_ARTCRAFT_MCP=ghcr.io/jw2122-kiwi/artcraft-mcp:73fca6cbdb0076c0b1adcb9e0131e6f0571314fa
 #ADD_NEW_IMAGES_HERE
 }
 
@@ -33080,6 +33097,10 @@ function getScriptStackVersion()
       echo "v1" ;;
     caldiy)
       echo "v1" ;;
+    biblecr)
+      echo "v1" ;;
+    artcraft)
+      echo "v1" ;;
 #ADD_NEW_SCRIPT_STACK_VERSION_HERE
   esac
 }
@@ -33433,6 +33454,10 @@ function pullDockerImages()
   buildOrPullImage $IMG_SECRETSANTA_APP
   buildOrPullImage $IMG_CALDIY_APP
   buildOrPullImage $IMG_CALDIY_API
+  buildOrPullImage $IMG_BIBLECR_APP
+  buildOrPullImage $IMG_BIBLECR_MCP
+  buildOrPullImage $IMG_ARTCRAFT_APP
+  buildOrPullImage $IMG_ARTCRAFT_MCP
 #ADD_NEW_PULL_DOCKER_IMAGES_HERE
 }
 
@@ -35718,6 +35743,15 @@ CALDIY_VAPID_KEYS=
 CALDIY_NEXT_PUBLIC_VAPID_PUBLIC_KEY=
 CALDIY_VAPID_PRIVATE_KEY=
 # CalDiy (Service Details) END
+
+# BibleCR (Service Details) BEGIN
+BIBLECR_INIT_ENV=true
+BIBLECR_API_KEY=
+# BibleCR (Service Details) END
+
+# ArtCraft (Service Details) BEGIN
+ARTCRAFT_INIT_ENV=true
+# ArtCraft (Service Details) END
 
 # Service Details END
 EOFCF
@@ -41010,6 +41044,10 @@ function initServicesCredentials()
     CALDIY_MICROSOFT_WEBHOOK_TOKEN=$(openssl rand -hex 32)
     updateConfigVar CALDIY_MICROSOFT_WEBHOOK_TOKEN $CALDIY_MICROSOFT_WEBHOOK_TOKEN
   fi
+  if [ -z "$BIBLECR_API_KEY" ]; then
+    BIBLECR_API_KEY=$(pwgen -c -n 32 1)
+    updateConfigVar BIBLECR_API_KEY $BIBLECR_API_KEY
+  fi
 #ADD_NEW_SVC_CREDENTIALS_HERE
   # RelayServer credentials
   if [ -z "$CLIENTDNS_USER1_ADMIN_USERNAME" ]; then
@@ -41478,6 +41516,8 @@ function initServiceVars()
   checkAddSvc "SVCD_HALOSPEAK_API=halospeak,halospeak-api,primary,user,HaloSpeak API,halospeak-api,hshq"
   checkAddSvc "SVCD_SECRETSANTA_APP=secretsanta,secretsanta,other,user,SecretSanta,secretsanta,hshq"
   checkAddSvc "SVCD_CALDIY_APP=caldiy,caldiy,other,user,CalDiy,caldiy,hshq"
+  checkAddSvc "SVCD_BIBLECR_APP=biblecr,biblecr,other,user,BibleCR,biblecr,hshq"
+  checkAddSvc "SVCD_ARTCRAFT_APP=artcraft,artcraft,primary,user,ArtCraft,artcraft,hshq"
 #ADD_NEW_SVC_VARS_HERE
   set -e
 }
@@ -41856,6 +41896,10 @@ function installStackByName()
       installSecretSanta $is_integrate ;;
     caldiy)
       installCalDiy $is_integrate ;;
+    biblecr)
+      installBibleCR $is_integrate ;;
+    artcraft)
+      installArtCraft $is_integrate ;;
 #ADD_NEW_INSTALL_STACK_HERE
   esac
   stack_install_retval=$?
@@ -42248,6 +42292,10 @@ function performUpdateStackByName()
       performUpdateSecretSanta ;;
     caldiy)
       performUpdateCalDiy ;;
+    biblecr)
+      performUpdateBibleCR ;;
+    artcraft)
+      performUpdateArtCraft ;;
 #ADD_NEW_PERFORM_UPDATE_STACK_HERE
   esac
 }
@@ -42364,6 +42412,7 @@ function getAutheliaBlock()
   retval="${retval}        - $SUB_COGNEE_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_CALDIY_APP.$HOMESERVER_DOMAIN\n"
+  retval="${retval}        - $SUB_BIBLECR_APP.$HOMESERVER_DOMAIN\n"
 #ADD_NEW_AUTHELIA_BYPASS_HERE
   retval="${retval}# Authelia bypass END\n"
   retval="${retval}      policy: bypass\n"
@@ -42458,6 +42507,7 @@ function getAutheliaBlock()
   retval="${retval}        - $SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_HALOSPEAK_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_HALOSPEAK_API.$HOMESERVER_DOMAIN\n"
+  retval="${retval}        - $SUB_ARTCRAFT_APP.$HOMESERVER_DOMAIN\n"
 #ADD_NEW_AUTHELIA_PRIMARY_HERE
   retval="${retval}# Authelia ${LDAP_PRIMARY_USER_GROUP_NAME} END\n"
   retval="${retval}      policy: one_factor\n"
@@ -43702,6 +43752,12 @@ function getHeimdallOrderFromSub()
     "$SUB_CALDIY_APP")
       order_num=213
       ;;
+    "$SUB_BIBLECR_APP")
+      order_num=214
+      ;;
+    "$SUB_ARTCRAFT_APP")
+      order_num=215
+      ;;
 #ADD_NEW_HEIMDALL_ORDER_HERE
     "$SUB_ADGUARD.$INT_DOMAIN_PREFIX")
       order_num=900
@@ -43752,18 +43808,18 @@ function initServiceDefaults()
 {
 #INIT_SERVICE_DEFAULTS_BEGIN
   HSHQ_REQUIRED_STACKS=adguard,authelia,duplicati,heimdall,mailu,openldap,portainer,syncthing,ofelia,uptimekuma
-  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,caldiy
+  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,caldiy,biblecr,artcraft
   DS_MEM_LOW=minimal
-  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
-  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
-  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
-  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
-  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
-  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
-  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
-  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
-  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
-  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy
+  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
+  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
+  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
+  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
+  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
+  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
+  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
+  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
+  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
+  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
 #INIT_SERVICE_DEFAULTS_END
   if [ "$IS_HSHQ_DEV_TEST" = "true" ]; then
     HSHQ_OPTIONAL_STACKS=${HSHQ_OPTIONAL_STACKS},surfsense,ente,comfyui,perplexica,morphic,skyvern,openrag,openskills,sillytavern,suitecrm,secretsanta
@@ -45626,6 +45682,18 @@ function getScriptImageByContainerName()
     "caldiy-redis")
       container_image=mirror.gcr.io/valkey/valkey:alpine3.23
       ;;
+    "biblecr-app")
+      container_image=$IMG_BIBLECR_APP
+      ;;
+    "biblecr-mcp")
+      container_image=$IMG_BIBLECR_MCP
+      ;;
+    "artcraft-app")
+      container_image=$IMG_ARTCRAFT_APP
+      ;;
+    "artcraft-mcp")
+      container_image=$IMG_ARTCRAFT_MCP
+      ;;
 #ADD_NEW_SCRIPT_IMG_BY_NAME_HERE
     *)
       ;;
@@ -45866,6 +45934,8 @@ function checkAddAllNewSvcs()
   checkAddVarsToServiceConfig "Revolt" "REVOLT_DATABASE_READONLYUSER=,REVOLT_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "OpenSign" "OPENSIGN_DATABASE_READONLYUSER=,OPENSIGN_DATABASE_READONLYUSER_PASSWORD=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "LibreChat" "LIBRECHAT_MONGODB_READONLYUSER=,LIBRECHAT_MONGODB_READONLYUSER_PASSWORD=" $CONFIG_FILE false
+  checkAddServiceToConfig "BibleCR" "BIBLECR_INIT_ENV=false,BIBLECR_API_KEY=" $CONFIG_FILE false
+  checkAddServiceToConfig "ArtCraft" "ARTCRAFT_INIT_ENV=false" $CONFIG_FILE false
 #ADD_NEW_ADD_SVC_CONFIG_HERE
   checkAddVarsToServiceConfig "Mailu" "MAILU_API_TOKEN=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "PhotoPrism" "PHOTOPRISM_INIT_ENV=false" $CONFIG_FILE false
@@ -54124,6 +54194,7 @@ function installNextcloud()
   docker exec -u www-data nextcloud-app php occ background:cron
   docker exec -u www-data nextcloud-app php occ mail:account:create "$NEXTCLOUD_ADMIN_USERNAME" "Nextcloud $(getAdminEmailName)" "$EMAIL_ADMIN_EMAIL_ADDRESS" "mailu-front" 993 ssl "$EMAIL_ADMIN_EMAIL_ADDRESS" "$EMAIL_ADMIN_PASSWORD" "mailu-front" 465 ssl "$EMAIL_ADMIN_EMAIL_ADDRESS" "$EMAIL_ADMIN_PASSWORD" > /dev/null 2>&1
   docker exec -u www-data nextcloud-app php occ mail:repair:tags > /dev/null 2>&1
+  docker exec -u www-data nextcloud-app php occ user:setting "$NEXTCLOUD_ADMIN_USERNAME" mail tag-classified-messages false > /dev/null 2>&1
   docker exec -u www-data nextcloud-app php occ user:sync-account-data
   NEXTCLOUD_ADMIN_APP_PASSWORD=$(docker exec -u www-data -e NC_PASS="$NEXTCLOUD_ADMIN_PASSWORD" nextcloud-app php occ user:auth-tokens:add --name="HSHQ" --password-from-env "$NEXTCLOUD_ADMIN_USERNAME" | tail -n 1)
   updateConfigVar NEXTCLOUD_ADMIN_APP_PASSWORD "$NEXTCLOUD_ADMIN_APP_PASSWORD"
@@ -54621,6 +54692,11 @@ upload_max_filesize=16G
 memory_limit=2G
 max_input_time=3600
 max_execution_time=3600
+opcache.enable=1
+opcache.memory_consumption=256
+opcache.interned_strings_buffer=32
+opcache.max_accelerated_files=10000
+opcache.revalidate_freq=60
 EOFLC
   chmod 644 $HSHQ_STACKS_DIR/nextcloud/custom.ini
   outputComposeNextcloud
@@ -69466,6 +69542,7 @@ services:
     hostname: linkwarden-app
     restart: unless-stopped
     env_file: stack.env
+    init: true
     security_opt:
       - no-new-privileges:true
     depends_on:
@@ -69547,6 +69624,7 @@ MCP_SERVER_PORT=80
 ALLOW_ALL_AGGREGATE=false
 IS_STATEFUL=false
 LINKWARDEN_PUBLIC_URL=https://$SUB_LINKWARDEN.$HOMESERVER_DOMAIN
+RSS_SUBSCRIPTION_LIMIT_PER_USER=100
 EOFDZ
   cat <<EOFIM > $HOME/linkwarden.oidc
 # Authelia OIDC Client linkwarden BEGIN
@@ -69593,6 +69671,12 @@ const username =
 
 const secret = process.env.NEXTAUTH_SECRET;
 
+const defaultDashboardSections = [
+  { order: 0, type: "STATS" },
+  { order: 1, type: "RECENT_LINKS" },
+  { order: 2, type: "PINNED_LINKS" },
+];
+
 function usage() {
   console.error(
     \`Usage: node provision-user.mjs <email> [name] [tokenName] [username]\n\` +
@@ -69626,6 +69710,11 @@ try {
           name,
           emailVerified: new Date(),
           username: desiredUsername,
+          dashboardSections: {
+            createMany: {
+              data: defaultDashboardSections,
+            },
+          },
         },
       });
     } else {
@@ -69646,10 +69735,24 @@ try {
   }
   const userId = user.id;
 
+  // 2) Ensure the default dashboard layout exists. This is a no-op for users
+  // created above and for anyone who already has sections.
+  const dashboardSectionCount = await prisma.dashboardSection.count({
+    where: { userId },
+  });
+  if (dashboardSectionCount === 0) {
+    await prisma.dashboardSection.createMany({
+      data: defaultDashboardSections.map((section) => ({
+        ...section,
+        userId,
+      })),
+    });
+  }
+
   const now = Math.floor(Date.now() / 1000);
   const neverSeconds = 73050 * 24 * 60 * 60; // "never" == 200y.
 
-  // 2) Reuse an existing token by name if present (re-mint a valid key from its jti).
+  // 3) Reuse an existing token by name if present (re-mint a valid key from its jti).
   const existing = await prisma.accessToken.findFirst({
     where: { name: tokenName, userId },
   });
@@ -69669,7 +69772,7 @@ try {
     process.exit(0);
   }
 
-  // 3) Mint a new API key ("never" == 200y, matching TokenExpiry.never in the UI)
+  // 4) Mint a new API key ("never" == 200y, matching TokenExpiry.never in the UI)
   const expires = new Date(now * 1000 + neverSeconds * 1000);
   const token = await encode({
     token: { id: userId },
@@ -69684,7 +69787,7 @@ try {
     process.exit(3);
   }
 
-  // 4) Persist the access token row (token column stores the jti, as the app expects)
+  // 5) Persist the access token row (token column stores the jti, as the app expects)
   await prisma.accessToken.create({
     data: {
       name: tokenName,
@@ -69866,6 +69969,7 @@ services:
     hostname: linkwarden-app
     restart: unless-stopped
     env_file: stack.env
+    init: true
     security_opt:
       - no-new-privileges:true
     depends_on:
@@ -70028,6 +70132,7 @@ services:
     hostname: linkwarden-app
     restart: unless-stopped
     env_file: stack.env
+    init: true
     security_opt:
       - no-new-privileges:true
     depends_on:
@@ -71550,6 +71655,7 @@ services:
     hostname: keila-app
     restart: unless-stopped
     env_file: stack.env
+    init: true
     security_opt:
       - no-new-privileges:true
     depends_on:
@@ -71798,6 +71904,7 @@ services:
     hostname: keila-app
     restart: unless-stopped
     env_file: stack.env
+    init: true
     security_opt:
       - no-new-privileges:true
     depends_on:
@@ -116156,6 +116263,7 @@ services:
     hostname: litellm-proxy
     restart: unless-stopped
     env_file: stack.env
+    init: true
     security_opt:
       - no-new-privileges:true
     depends_on:
@@ -118657,6 +118765,7 @@ services:
     hostname: opencode-app
     restart: unless-stopped
     env_file: stack.env
+    init: true
     security_opt:
       - no-new-privileges:true
     networks:
@@ -119670,6 +119779,7 @@ HERMES_MODEL=LongContext
 HERMES_PROVIDER=custom
 CUSTOM_API_KEY=$LITELLM_AUTH_KEY
 TIRITH_ENABLED=false
+HERMES_WEBUI_SKIP_ONBOARDING=1
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/hermes-agent/config/config.yaml
 model:
@@ -121335,6 +121445,7 @@ services:
     hostname: presenton-app
     restart: unless-stopped
     env_file: stack.env
+    init: true
     security_opt:
       - no-new-privileges:true
     networks:
@@ -123634,7 +123745,7 @@ SecRule SERVER_NAME "@rx ^$SUB_NEXTCLOUD\." "id:9101100,phase:1,pass,nolog,t:non
 SecRule SERVER_NAME "@rx ^$SUB_NEXTCLOUD\." "id:9101101,phase:1,pass,nolog,ctl:ruleRemoveTargetById=932260;ARGS:requesttoken"
 
 SecRule SERVER_NAME "@rx ^$SUB_NEXTCLOUD\." "id:9102004,phase:1,pass,nolog,t:none,chain"
-    SecRule REQUEST_URI "@rx ^/apps/mail/api/avatars/url/" "ctl:ruleRemoveById=920440"
+    SecRule REQUEST_URI "@rx ^/apps/mail/api/avatars/" "ctl:ruleRemoveById=920440"
 
 SecRule SERVER_NAME "@rx ^$SUB_OPENWEBUI_APP\." "id:9101200,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
 
@@ -123675,6 +123786,14 @@ SecRule REQUEST_FILENAME "@rx ^/(?:assets|static|build|dist|_next|_nuxt|bundles?
     SecRule REQUEST_FILENAME "@rx \.(?:js|mjs|css|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)\$" "ctl:ruleRemoveTargetById=930130;REQUEST_FILENAME"
 
 SecRule REQUEST_FILENAME "@rx [-.][A-Za-z0-9_-]{6,}\.(?:js|mjs|css|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)\$" "id:9103001,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetById=930130;REQUEST_FILENAME"
+
+SecRule SERVER_NAME "@rx ^$SUB_PRESENTON_APP\." "id:9102300,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
+    SecRule REQUEST_URI "@rx ^/api/"
+
+SecAction "id:9103004,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetById=930120;ARGS_NAMES:/^json\./"
+
+SecRule SERVER_NAME "@rx ^$SUB_HERMES_AGENT_WEBUI\." "id:9102400,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
+    SecRule REQUEST_URI "@rx ^/api/"
 
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/crowdsec/hshq-behavior.yaml
@@ -125485,6 +125604,326 @@ function performUpdateCalDiy()
       image_update_map[1]="ghcr.io/homeserverhq/cal.diy-app:v6.2.0.1,ghcr.io/homeserverhq/cal.diy-app:v6.2.0.1"
       image_update_map[2]="ghcr.io/homeserverhq/cal.diy-api:v6.2.0.1,ghcr.io/homeserverhq/cal.diy-api:v6.2.0.1"
       image_update_map[3]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
+    ;;
+    *)
+      is_upgrade_error=true
+      perform_update_report="ERROR ($perform_stack_name): Unknown version (v$perform_stack_ver)"
+      return
+    ;;
+  esac
+  upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
+  perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+# BibleCR
+function installBibleCR()
+{
+  set +e
+  is_integrate_hshq=$1
+  checkDeleteStackAndDirectory biblecr "BibleCR"
+  cdRes=$?
+  if [ $cdRes -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName biblecr-app)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName biblecr-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  set -e
+  mkdir $HSHQ_STACKS_DIR/biblecr
+  initServicesCredentials
+  set +e
+  outputConfigBibleCR
+  installStack biblecr biblecr-app "" $HOME/biblecr.env
+  retVal=$?
+  if [ $retVal -ne 0 ]; then
+    return $retVal
+  fi
+  if ! [ "$BIBLECR_INIT_ENV" = "true" ]; then
+    BIBLECR_INIT_ENV=true
+    updateConfigVar BIBLECR_INIT_ENV $BIBLECR_INIT_ENV
+  fi
+  sleep 3
+  addMCPServerLiteLLM "biblecr" "bcr" "http://biblecr-mcp:80/mcp" http none ""
+  if [ -z "$FMLNAME_BIBLECR_APP" ]; then
+    set +e
+    echo "ERROR: Formal name is empty, returning..."
+    return 1
+  fi
+  set -e
+  inner_block=""
+  inner_block=$inner_block">>https://$SUB_BIBLECR_APP.$HOMESERVER_DOMAIN {\n"
+  inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_SAFEHEADER\n"
+  inner_block=$inner_block">>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>@api path /api/v1 /api/v1/* /healthz\n"
+  inner_block=$inner_block">>>>>>handle @api {\n"
+  inner_block=$inner_block">>>>>>>>reverse_proxy http://biblecr-app:3000 {\n"
+  inner_block=$inner_block">>>>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>>>}\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>>>handle {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_FWDAUTH\n"
+  inner_block=$inner_block">>>>>>>>reverse_proxy http://biblecr-app:3000 {\n"
+  inner_block=$inner_block">>>>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>>>}\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>respond 404\n"
+  inner_block=$inner_block">>}"
+  updateCaddyBlocks $SUB_BIBLECR_APP $MANAGETLS_BIBLECR_APP "$is_integrate_hshq" $NETDEFAULT_BIBLECR_APP "$inner_block"
+  insertSubAuthelia $SUB_BIBLECR_APP.$HOMESERVER_DOMAIN bypass
+  if ! [ "$is_integrate_hshq" = "false" ]; then
+    insertEnableSvcHeimdall biblecr "$FMLNAME_BIBLECR_APP" $USERTYPE_BIBLECR_APP "https://$SUB_BIBLECR_APP.$HOMESERVER_DOMAIN" "biblecr.png" true "$(getHeimdallOrderFromSub $SUB_BIBLECR_APP $USERTYPE_BIBLECR_APP)"
+    insertEnableSvcUptimeKuma biblecr "$FMLNAME_BIBLECR_APP" $USERTYPE_BIBLECR_APP "https://$SUB_BIBLECR_APP.$HOMESERVER_DOMAIN/healthz" true
+    restartAllCaddyContainers
+  fi
+}
+
+function outputConfigBibleCR()
+{
+  cat <<EOFMT > $HOME/biblecr-compose.yml
+$STACK_VERSION_PREFIX biblecr $(getScriptStackVersion biblecr)
+
+services:
+  biblecr-app:
+    image: $(getScriptImageByContainerName biblecr-app)
+    container_name: biblecr-app
+    hostname: biblecr-app
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-biblecr-net
+      - dock-proxy-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  biblecr-mcp:
+    image: $(getScriptImageByContainerName biblecr-mcp)
+    container_name: biblecr-mcp
+    hostname: biblecr-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-biblecr-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+networks:
+  dock-proxy-net:
+    name: dock-proxy
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-biblecr-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+
+EOFMT
+  cat <<EOFMT > $HOME/biblecr.env
+TZ=\${PORTAINER_TZ}
+PORT=3000
+HOST=0.0.0.0
+DEFAULT_TRANSLATION=kjv
+MAX_NODES=100
+MAX_NODES_HARD=10000
+DEFAULT_PATTERN=vote_greedy
+DEFAULT_MIN_VOTES=4
+RATE_LIMIT_PER_MINUTE=600
+RATE_LIMIT_BURST=100
+SITE_ORIGIN=https://$SUB_BIBLECR_APP.$HOMESERVER_DOMAIN
+CORS_ORIGIN=https://$SUB_BIBLECR_APP.$HOMESERVER_DOMAIN
+API_KEYS=$BIBLECR_API_KEY
+BIBLECR_BASE_URL=http://biblecr-app:3000
+MCP_SERVER_PORT=80
+ALLOW_ALL_AGGREGATE=false
+IS_STATEFUL=false
+BIBLECR_PUBLIC_URL=https://$SUB_BIBLECR_APP.$HOMESERVER_DOMAIN
+BIBLECR_WEB_VIEW=graph
+EOFMT
+}
+
+function performUpdateBibleCR()
+{
+  perform_stack_name=biblecr
+  prepPerformUpdate
+  if [ $? -ne 0 ]; then return 1; fi
+  # The current version is included as a placeholder for when the next version arrives.
+  case "$perform_stack_ver" in
+    1)
+      newVer=v1
+      curImageList=ghcr.io/homeserverhq/bible-cross-references-app:v0.1,ghcr.io/homeserverhq/bible-cross-references-mcp:v0.1
+      image_update_map[0]="ghcr.io/homeserverhq/bible-cross-references-app:v0.1,ghcr.io/homeserverhq/bible-cross-references-app:v0.1"
+      image_update_map[1]="ghcr.io/homeserverhq/bible-cross-references-mcp:v0.1,ghcr.io/homeserverhq/bible-cross-references-mcp:v0.1"
+    ;;
+    *)
+      is_upgrade_error=true
+      perform_update_report="ERROR ($perform_stack_name): Unknown version (v$perform_stack_ver)"
+      return
+    ;;
+  esac
+  upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
+  perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+# ArtCraft
+function installArtCraft()
+{
+  set +e
+  is_integrate_hshq=$1
+  checkDeleteStackAndDirectory artcraft "ArtCraft"
+  cdRes=$?
+  if [ $cdRes -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName artcraft-app)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName artcraft-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  set -e
+  mkdir $HSHQ_STACKS_DIR/artcraft
+  mkdir $HSHQ_STACKS_DIR/artcraft/config
+  mkdir $HSHQ_STACKS_DIR/artcraft/data
+  initServicesCredentials
+  set +e
+  outputConfigArtCraft
+  installStack artcraft artcraft-app "" $HOME/artcraft.env
+  retVal=$?
+  if [ $retVal -ne 0 ]; then
+    return $retVal
+  fi
+  if ! [ "$ARTCRAFT_INIT_ENV" = "true" ]; then
+    ARTCRAFT_INIT_ENV=true
+    updateConfigVar ARTCRAFT_INIT_ENV $ARTCRAFT_INIT_ENV
+  fi
+  sleep 3
+  if [ -z "$FMLNAME_ARTCRAFT_APP" ]; then
+    set +e
+    echo "ERROR: Formal name is empty, returning..."
+    return 1
+  fi
+  set -e
+  inner_block=""
+  inner_block=$inner_block">>https://$SUB_ARTCRAFT_APP.$HOMESERVER_DOMAIN {\n"
+  inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_SAFEHEADER\n"
+  inner_block=$inner_block">>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>reverse_proxy http://artcraft-app:3000 {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>respond 404\n"
+  inner_block=$inner_block">>}"
+  updateCaddyBlocks $SUB_ARTCRAFT_APP $MANAGETLS_ARTCRAFT_APP "$is_integrate_hshq" $NETDEFAULT_ARTCRAFT_APP "$inner_block"
+  insertSubAuthelia $SUB_ARTCRAFT_APP.$HOMESERVER_DOMAIN ${LDAP_PRIMARY_USER_GROUP_NAME}
+  if ! [ "$is_integrate_hshq" = "false" ]; then
+    insertEnableSvcAll artcraft "$FMLNAME_ARTCRAFT_APP" $USERTYPE_ARTCRAFT_APP "https://$SUB_ARTCRAFT_APP.$HOMESERVER_DOMAIN" "artcraft.png" "$(getHeimdallOrderFromSub $SUB_ARTCRAFT_APP $USERTYPE_ARTCRAFT_APP)"
+    restartAllCaddyContainers
+  fi
+}
+
+function outputConfigArtCraft()
+{
+  cat <<EOFMT > $HOME/artcraft-compose.yml
+$STACK_VERSION_PREFIX artcraft $(getScriptStackVersion artcraft)
+
+services:
+  artcraft-app:
+    image: $(getScriptImageByContainerName artcraft-app)
+    container_name: artcraft-app
+    hostname: artcraft-app
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    shm_size: "1gb"
+    devices:
+      - /dev/dri
+    networks:
+      - int-artcraft-net
+      - dock-proxy-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/artcraft/config:/config
+      - \${PORTAINER_HSHQ_STACKS_DIR}/artcraft/data:/config/data
+
+  artcraft-mcp:
+    image: $(getScriptImageByContainerName artcraft-mcp)
+    container_name: artcraft-mcp
+    hostname: artcraft-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-artcraft-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/artcraft/data:/work
+
+networks:
+  dock-proxy-net:
+    name: dock-proxy
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-artcraft-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+
+EOFMT
+  cat <<EOFMT > $HOME/artcraft.env
+TZ=\${PORTAINER_TZ}
+PUID=$USERID
+PGID=$GROUPID
+EOFMT
+}
+
+function performUpdateArtCraft()
+{
+  perform_stack_name=artcraft
+  prepPerformUpdate
+  if [ $? -ne 0 ]; then return 1; fi
+  # The current version is included as a placeholder for when the next version arrives.
+  case "$perform_stack_ver" in
+    1)
+      newVer=v1
+      curImageList=mirror.gcr.io/linuxserver/craft-apps:v0.24.6-ls28,ghcr.io/jw2122-kiwi/artcraft-mcp:73fca6cbdb0076c0b1adcb9e0131e6f0571314fa
+      image_update_map[0]="mirror.gcr.io/linuxserver/craft-apps:v0.24.6-ls28,mirror.gcr.io/linuxserver/craft-apps:v0.24.6-ls28"
+      image_update_map[1]="ghcr.io/jw2122-kiwi/artcraft-mcp:73fca6cbdb0076c0b1adcb9e0131e6f0571314fa,ghcr.io/jw2122-kiwi/artcraft-mcp:73fca6cbdb0076c0b1adcb9e0131e6f0571314fa"
     ;;
     *)
       is_upgrade_error=true
