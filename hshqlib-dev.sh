@@ -1,5 +1,5 @@
 #!/bin/bash
-HSHQ_LIB_SCRIPT_VERSION=253
+HSHQ_LIB_SCRIPT_VERSION=254
 LOG_LEVEL=info
 
 # Copyright (C) 2023 HomeServerHQ <drdoug@homeserverhq.com>
@@ -15663,7 +15663,7 @@ function updateGlobalVarsEnvFile()
   sed -i "s|^TZ=.*|TZ=\${PORTAINER_TZ}|g" $curEnv
 }
 
-function envToJson()
+function oldenvToJson()
 {
   # A kludgy function, but spaces and multiple equal signs in the values are just a pain...
   if [ -z "$1" ]; then
@@ -15684,6 +15684,27 @@ function envToJson()
   jsonstring="${jsonstring%?}]"
   IFS=$OLDIFS
   echo "$jsonstring"
+}
+
+function envToJson()
+{
+  if [ -z "${1:-}" ]; then
+    echo "[]"
+    return
+  fi
+  jq -Rn '
+    [inputs
+     | sub("\r$"; "")
+     | select(test("^[A-Za-z_][A-Za-z0-9_]*="))
+     | capture("^(?<name>[^=]+)=(?<value>.*)$")
+     | .value |= (
+         if (startswith("\u0027") and endswith("\u0027"))
+            or (startswith("\"") and endswith("\""))
+         then .[1:-1] else . end
+       )
+     | {name, value}
+    ]
+  ' < "$1"
 }
 
 function extractStackToHome()
@@ -30871,6 +30892,8 @@ EOFAU
   newuser_presenton_api_key=$(addPrimaryUserPresenton "$addPUUID" "$addPUPassword")
   newuser_twenty_api_key=$(addPrimaryUserTwenty "$addPUUID" "$addPUEmailAddress" "$addPUPassword" "$addPUFirstName" "$addPULastName" "$newuser_mailu_app_password" "$newuser_nextcloud_app_password")
   addPrimaryUserCalDiy "$addPUUID" "$addPUEmailAddress" "$addPUPassword" "${addPUFirstName} ${addPULastName}" false "$addPUUID" "$newuser_nextcloud_app_password"
+  newuser_kimai_api_key=$(openssl rand -hex 32)
+  addPrimaryUserKimai "$addPUUID" "$addPUEmailAddress" "$addPUFirstName" "$addPULastName" "$newuser_kimai_api_key"
   if ! [ "$addPUIsLDAPAdmin" = "true" ]; then
     newuser_ragflow_api_key=$(addPrimaryUserRAGFlow "$addPUEmailAddress" "$addPUFirstName $addPULastName" "$addPUPassword")
   fi
@@ -30923,7 +30946,8 @@ EOFIM
         --arg twenty_api_key "$newuser_twenty_api_key" \
         --arg ragflow_api_key "$newuser_ragflow_api_key" \
         --arg biblecr_api_key "$BIBLECR_API_KEY" \
-        '{immich_api_key: $immich_api_key, nextcloud_api_key: $nextcloud_api_key, paperless_api_key: $paperless_api_key, opennotebook_api_key: $opennotebook_api_key, linkwarden_api_key: $linkwarden_api_key, hedgedoc_api_key: $hedgedoc_api_key, mealie_api_key: $mealie_api_key, presenton_api_key: $presenton_api_key, twenty_api_key: $twenty_api_key, ragflow_api_key: $ragflow_api_key, biblecr_api_key: $biblecr_api_key}')
+        --arg kimai_api_key "$newuser_kimai_api_key" \
+        '{immich_api_key: $immich_api_key, nextcloud_api_key: $nextcloud_api_key, paperless_api_key: $paperless_api_key, opennotebook_api_key: $opennotebook_api_key, linkwarden_api_key: $linkwarden_api_key, hedgedoc_api_key: $hedgedoc_api_key, mealie_api_key: $mealie_api_key, presenton_api_key: $presenton_api_key, twenty_api_key: $twenty_api_key, ragflow_api_key: $ragflow_api_key, biblecr_api_key: $biblecr_api_key, kimai_api_key: $kimai_api_key}')
     curl -s -X POST "https://$SUB_OPENWEBUI_APP.$HOMESERVER_DOMAIN/api/v1/tools/id/mcpkeyvault_tool/valves/user/update" -H "Authorization: Bearer $OPENWEBUI_PU_API_KEY" -H "Content-Type: application/json" -d "$jsonbody" > /dev/null 2>&1
     docker exec openwebui-db bash -lc "PGPASSWORD=\"\$POSTGRES_PASSWORD\" psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -v ON_ERROR_STOP=1 -c \"INSERT INTO access_grant (id, resource_type, resource_id, principal_type, principal_id, permission, created_at) VALUES (gen_random_uuid()::text, 'knowledge', '$AUTOKB_PKB_REMOTE_TARGET_ID', 'user', '$OPENWEBUI_PU_UUID', 'read', EXTRACT(EPOCH FROM NOW())::bigint);\""
   fi
@@ -32092,7 +32116,45 @@ const fail = (message) => { throw new Error(message); };
   }
 })();
 NODE
-  printf '%s' "$payload" | docker exec -i "caldiy-app" npx ts-node --transpile-only -e "$js"
+  printf '%s' "$payload" | docker exec -i "caldiy-app" npx ts-node --transpile-only -e "$js" > /dev/null 2>&1
+}
+
+function addPrimaryUserKimai()
+{
+  set +e
+  docker ps | grep -q kimai-app > /dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    return
+  fi
+  local user_uid="$1"
+  local user_email="$2"
+  local user_first_name="$3"
+  local user_last_name="$4"
+  local user_api_key="$5"
+  [[ -n "$user_uid" && ${#user_uid} -le 180 ]] || { printf 'Username is required and must be at most 180 characters\n' >&2; return 1; }
+  [[ ${#user_email} -le 180 && "$user_email" != *[[:space:]]* && "$user_email" == ?*@?*.* && "$user_email" != *. && "${user_email#*@}" != *@* ]] || { printf 'Email address is invalid\n' >&2; return 1; }
+  [[ "$user_first_name" != *[$'\t\n\r']* && "$user_last_name" != *[$'\t\n\r']* ]] || { printf 'Names must not contain control characters\n' >&2; return 1; }
+  case "$(MYSQL_PWD="$KIMAI_DATABASE_USER_PASSWORD" docker exec -i -e MYSQL_PWD kimai-db mariadb --batch --skip-column-names --default-character-set=utf8mb4 --protocol=TCP --host=127.0.0.1 --user="$KIMAI_DATABASE_USER" "$KIMAI_DATABASE_NAME" <<SQL
+START TRANSACTION;
+SET @username := CONVERT(FROM_BASE64('$(printf '%s' "$user_uid" | base64 -w0)') USING utf8mb4);
+SET @email := CONVERT(FROM_BASE64('$(printf '%s' "$user_email" | base64 -w0)') USING utf8mb4);
+SET @alias := NULLIF(TRIM(CONCAT_WS(' ', NULLIF(TRIM(CONVERT(FROM_BASE64('$(printf '%s' "$user_first_name" | base64 -w0)') USING utf8mb4)), ''), NULLIF(TRIM(CONVERT(FROM_BASE64('$(printf '%s' "$user_last_name" | base64 -w0)') USING utf8mb4)), ''))), '');SELECT id, auth, enabled INTO @uid, @auth, @enabled FROM kimai2_users WHERE username = @username LIMIT 1;
+SET @valid := (@alias IS NULL OR CHAR_LENGTH(@alias) <= 60) AND CHAR_LENGTH(@email) BETWEEN 3 AND 180 AND CHAR_LENGTH(@username) BETWEEN 1 AND 180;
+INSERT INTO kimai2_users (username, email, alias, enabled, password, auth, roles, totp_enabled, system_account, registration_date) SELECT @username, @email, @alias, 1, '', 'ldap', '["ROLE_USER"]', 0, 0, NOW() FROM DUAL WHERE @uid IS NULL AND @valid = 1 AND NOT EXISTS (SELECT 1 FROM kimai2_users WHERE email = @email);
+SET @created := ROW_COUNT();
+SET @status := CASE WHEN @uid IS NOT NULL AND @auth = 'ldap' AND @enabled = 1 THEN 'ok' WHEN @uid IS NOT NULL AND @auth = 'ldap' THEN 'ldap_disabled' WHEN @uid IS NOT NULL THEN 'other_auth' WHEN @created = 1 THEN 'created' WHEN @alias IS NOT NULL AND CHAR_LENGTH(@alias) > 60 THEN 'name_too_long' WHEN EXISTS (SELECT 1 FROM kimai2_users WHERE email = @email) THEN 'email_exists' ELSE 'invalid' END;
+COMMIT;
+SELECT @status;
+SQL
+)" in
+    ok|created) setUserAPIKeyKimai "$user_uid" "$user_api_key" "MCP";;
+    ldap_disabled) printf 'LDAP account exists but is disabled\n' >&2; return 1;;
+    other_auth) printf 'An account with this username exists with a different authentication method\n' >&2; return 1;;
+    name_too_long) printf 'Display name must be at most 60 characters\n' >&2; return 1;;
+    email_exists) printf 'Email address already belongs to another account\n' >&2; return 1;;
+    *) printf 'Failed to create LDAP user\n' >&2; return 1;;
+  esac
+  return 0
 }
 
 function addPrimaryGroupMCPServerOpenWebUI()
@@ -32718,6 +32780,8 @@ function loadPinnedDockerImages()
   IMG_BIBLECR_MCP=ghcr.io/homeserverhq/bible-cross-references-mcp:v0.1
   IMG_ARTCRAFT_APP=mirror.gcr.io/linuxserver/craft-apps:v0.24.6-ls28
   IMG_ARTCRAFT_MCP=ghcr.io/jw2122-kiwi/artcraft-mcp:73fca6cbdb0076c0b1adcb9e0131e6f0571314fa
+  IMG_KIMAI_APP=mirror.gcr.io/kimai/kimai2:2.75.0
+  IMG_KIMAI_MCP=ghcr.io/homeserverhq/kimai-mcp:v1.0
 #ADD_NEW_IMAGES_HERE
 }
 
@@ -33101,6 +33165,8 @@ function getScriptStackVersion()
       echo "v1" ;;
     artcraft)
       echo "v1" ;;
+    kimai)
+      echo "v1" ;;
 #ADD_NEW_SCRIPT_STACK_VERSION_HERE
   esac
 }
@@ -33458,6 +33524,8 @@ function pullDockerImages()
   buildOrPullImage $IMG_BIBLECR_MCP
   buildOrPullImage $IMG_ARTCRAFT_APP
   buildOrPullImage $IMG_ARTCRAFT_MCP
+  buildOrPullImage $IMG_KIMAI_APP
+  buildOrPullImage $IMG_KIMAI_MCP
 #ADD_NEW_PULL_DOCKER_IMAGES_HERE
 }
 
@@ -35752,6 +35820,22 @@ BIBLECR_API_KEY=
 # ArtCraft (Service Details) BEGIN
 ARTCRAFT_INIT_ENV=true
 # ArtCraft (Service Details) END
+
+# Kimai (Service Details) BEGIN
+KIMAI_INIT_ENV=true
+KIMAI_ADMIN_USERNAME=
+KIMAI_ADMIN_EMAIL_ADDRESS=
+KIMAI_ADMIN_PASSWORD=
+KIMAI_DATABASE_NAME=
+KIMAI_DATABASE_ROOT_PASSWORD=
+KIMAI_DATABASE_USER=
+KIMAI_DATABASE_USER_PASSWORD=
+KIMAI_DATABASE_READONLYUSER=
+KIMAI_DATABASE_READONLYUSER_PASSWORD=
+KIMAI_REDIS_PASSWORD=
+KIMAI_APP_SECRET=
+KIMAI_ADMIN_API_KEY=
+# Kimai (Service Details) END
 
 # Service Details END
 EOFCF
@@ -41048,6 +41132,54 @@ function initServicesCredentials()
     BIBLECR_API_KEY=$(pwgen -c -n 32 1)
     updateConfigVar BIBLECR_API_KEY $BIBLECR_API_KEY
   fi
+  if [ -z "$KIMAI_ADMIN_USERNAME" ]; then
+    KIMAI_ADMIN_USERNAME=$ADMIN_USERNAME_BASE"_kimai"
+    updateConfigVar KIMAI_ADMIN_USERNAME $KIMAI_ADMIN_USERNAME
+  fi
+  if [ -z "$KIMAI_ADMIN_EMAIL_ADDRESS" ]; then
+    KIMAI_ADMIN_EMAIL_ADDRESS=$KIMAI_ADMIN_USERNAME@$HOMESERVER_DOMAIN
+    updateConfigVar KIMAI_ADMIN_EMAIL_ADDRESS $KIMAI_ADMIN_EMAIL_ADDRESS
+  fi
+  if [ -z "$KIMAI_ADMIN_PASSWORD" ]; then
+    KIMAI_ADMIN_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar KIMAI_ADMIN_PASSWORD $KIMAI_ADMIN_PASSWORD
+  fi
+  if [ -z "$KIMAI_DATABASE_NAME" ]; then
+    KIMAI_DATABASE_NAME=kimaidb
+    updateConfigVar KIMAI_DATABASE_NAME $KIMAI_DATABASE_NAME
+  fi
+  if [ -z "$KIMAI_DATABASE_ROOT_PASSWORD" ]; then
+    KIMAI_DATABASE_ROOT_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar KIMAI_DATABASE_ROOT_PASSWORD $KIMAI_DATABASE_ROOT_PASSWORD
+  fi
+  if [ -z "$KIMAI_DATABASE_USER" ]; then
+    KIMAI_DATABASE_USER=kimai-user
+    updateConfigVar KIMAI_DATABASE_USER $KIMAI_DATABASE_USER
+  fi
+  if [ -z "$KIMAI_DATABASE_USER_PASSWORD" ]; then
+    KIMAI_DATABASE_USER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar KIMAI_DATABASE_USER_PASSWORD $KIMAI_DATABASE_USER_PASSWORD
+  fi
+  if [ -z "$KIMAI_DATABASE_READONLYUSER" ]; then
+    KIMAI_DATABASE_READONLYUSER=kimai-readonly
+    updateConfigVar KIMAI_DATABASE_READONLYUSER $KIMAI_DATABASE_READONLYUSER
+  fi
+  if [ -z "$KIMAI_DATABASE_READONLYUSER_PASSWORD" ]; then
+    KIMAI_DATABASE_READONLYUSER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar KIMAI_DATABASE_READONLYUSER_PASSWORD $KIMAI_DATABASE_READONLYUSER_PASSWORD
+  fi
+  if [ -z "$KIMAI_REDIS_PASSWORD" ]; then
+    KIMAI_REDIS_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar KIMAI_REDIS_PASSWORD $KIMAI_REDIS_PASSWORD
+  fi
+  if [ -z "$KIMAI_APP_SECRET" ]; then
+    KIMAI_APP_SECRET=$(openssl rand -hex 32)
+    updateConfigVar KIMAI_APP_SECRET $KIMAI_APP_SECRET
+  fi
+  if [ -z "$KIMAI_ADMIN_API_KEY" ]; then
+    KIMAI_ADMIN_API_KEY=$(openssl rand -hex 32)
+    updateConfigVar KIMAI_ADMIN_API_KEY $KIMAI_ADMIN_API_KEY
+  fi
 #ADD_NEW_SVC_CREDENTIALS_HERE
   # RelayServer credentials
   if [ -z "$CLIENTDNS_USER1_ADMIN_USERNAME" ]; then
@@ -41204,6 +41336,9 @@ function checkCreateNonbackupDirByStack()
       ;;
     "caldiy")
       mkdir -p $HSHQ_NONBACKUP_DIR/caldiy/redis
+      ;;
+    "kimai")
+      mkdir -p $HSHQ_NONBACKUP_DIR/kimai/redis
       ;;
 #ADD_NEW_NONBACKUP_DIRS_HERE
     *)
@@ -41518,6 +41653,7 @@ function initServiceVars()
   checkAddSvc "SVCD_CALDIY_APP=caldiy,caldiy,other,user,CalDiy,caldiy,hshq"
   checkAddSvc "SVCD_BIBLECR_APP=biblecr,biblecr,other,user,BibleCR,biblecr,hshq"
   checkAddSvc "SVCD_ARTCRAFT_APP=artcraft,artcraft,primary,user,ArtCraft,artcraft,hshq"
+  checkAddSvc "SVCD_KIMAI_APP=kimai,kimai,primary,user,Kimai,kimai,hshq"
 #ADD_NEW_SVC_VARS_HERE
   set -e
 }
@@ -41900,6 +42036,8 @@ function installStackByName()
       installBibleCR $is_integrate ;;
     artcraft)
       installArtCraft $is_integrate ;;
+    kimai)
+      installKimai $is_integrate ;;
 #ADD_NEW_INSTALL_STACK_HERE
   esac
   stack_install_retval=$?
@@ -42296,6 +42434,8 @@ function performUpdateStackByName()
       performUpdateBibleCR ;;
     artcraft)
       performUpdateArtCraft ;;
+    kimai)
+      performUpdateKimai ;;
 #ADD_NEW_PERFORM_UPDATE_STACK_HERE
   esac
 }
@@ -42508,6 +42648,7 @@ function getAutheliaBlock()
   retval="${retval}        - $SUB_HALOSPEAK_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_HALOSPEAK_API.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_ARTCRAFT_APP.$HOMESERVER_DOMAIN\n"
+  retval="${retval}        - $SUB_KIMAI_APP.$HOMESERVER_DOMAIN\n"
 #ADD_NEW_AUTHELIA_PRIMARY_HERE
   retval="${retval}# Authelia ${LDAP_PRIMARY_USER_GROUP_NAME} END\n"
   retval="${retval}      policy: one_factor\n"
@@ -42769,6 +42910,7 @@ function emailVaultwardenCredentials()
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_MDCOLLAB_APP}-Admin" https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $MDCOLLAB_ADMIN_USERNAME $MDCOLLAB_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_SECRETSANTA_APP}-Admin" https://$SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $SECRETSANTA_ADMIN_USERNAME $SECRETSANTA_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_CALDIY_APP}-Admin" https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/auth/login $HOMESERVER_ABBREV $CALDIY_ADMIN_EMAIL_ADDRESS $CALDIY_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_KIMAI_APP}-Admin" https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN/en/login $HOMESERVER_ABBREV $KIMAI_ADMIN_USERNAME $KIMAI_ADMIN_PASSWORD)"\n"
 #ADD_NEW_VW_CREDS_HERE
 
   # RelayServer
@@ -42794,7 +42936,7 @@ function emailUserVaultwardenCredentials()
   vw_password="$3"
   strOutput="________________________________________________________________________\n\n"
   strOutput=$strOutput"folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n"
-  strOutput=${strOutput}$(getSvcCredentialsVW "LDAP Services - Username" "\"https://$SUB_AUTHELIA.$HOMESERVER_DOMAIN/,https://$SUB_CALIBRE_WEB.$HOMESERVER_DOMAIN/login,https://$SUB_GITEA.$HOMESERVER_DOMAIN/user/login,https://$SUB_JELLYFIN.$HOMESERVER_DOMAIN/web/#/login,https://$SUB_MASTODON.$HOMESERVER_DOMAIN/auth/sign_in,https://$SUB_MATRIX_ELEMENT_PUBLIC.$HOMESERVER_DOMAIN/#/login,https://$SUB_MATRIX_ELEMENT_PRIVATE.$HOMESERVER_DOMAIN/#/login,https://$SUB_MEALIE.$HOMESERVER_DOMAIN/login,https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN/login,https://$SUB_OPENLDAP_MANAGER.$HOMESERVER_DOMAIN/log_in/,https://$SUB_PEERTUBE.$HOMESERVER_DOMAIN/login,https://$SUB_ESPOCRM.$HOMESERVER_DOMAIN/,https://$SUB_PIXELFED.$HOMESERVER_DOMAIN/login,https://$SUB_MESHCENTRAL.$HOMESERVER_DOMAIN/,https://$SUB_KANBOARD.$HOMESERVER_DOMAIN/,https://$SUB_EASYAPPOINTMENTS.$HOMESERVER_DOMAIN/index.php/login,https://$SUB_OPENPROJECT_APP.$HOMESERVER_DOMAIN/login,https://$SUB_ZAMMAD_APP.$HOMESERVER_DOMAIN/#login,https://$SUB_ZULIP_APP.$HOMESERVER_DOMAIN/login/,https://$SUB_ZULIP_APP.$HOMESERVER_DOMAIN/accounts/login/,https://$SUB_DOLIBARR_APP.$HOMESERVER_DOMAIN/,https://$SUB_METABASE.$HOMESERVER_DOMAIN/auth/login,https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login\"" $HOMESERVER_ABBREV $vw_username $vw_password)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "LDAP Services - Username" "\"https://$SUB_AUTHELIA.$HOMESERVER_DOMAIN/,https://$SUB_CALIBRE_WEB.$HOMESERVER_DOMAIN/login,https://$SUB_GITEA.$HOMESERVER_DOMAIN/user/login,https://$SUB_JELLYFIN.$HOMESERVER_DOMAIN/web/#/login,https://$SUB_MASTODON.$HOMESERVER_DOMAIN/auth/sign_in,https://$SUB_MATRIX_ELEMENT_PUBLIC.$HOMESERVER_DOMAIN/#/login,https://$SUB_MATRIX_ELEMENT_PRIVATE.$HOMESERVER_DOMAIN/#/login,https://$SUB_MEALIE.$HOMESERVER_DOMAIN/login,https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN/login,https://$SUB_OPENLDAP_MANAGER.$HOMESERVER_DOMAIN/log_in/,https://$SUB_PEERTUBE.$HOMESERVER_DOMAIN/login,https://$SUB_ESPOCRM.$HOMESERVER_DOMAIN/,https://$SUB_PIXELFED.$HOMESERVER_DOMAIN/login,https://$SUB_MESHCENTRAL.$HOMESERVER_DOMAIN/,https://$SUB_KANBOARD.$HOMESERVER_DOMAIN/,https://$SUB_EASYAPPOINTMENTS.$HOMESERVER_DOMAIN/index.php/login,https://$SUB_OPENPROJECT_APP.$HOMESERVER_DOMAIN/login,https://$SUB_ZAMMAD_APP.$HOMESERVER_DOMAIN/#login,https://$SUB_ZULIP_APP.$HOMESERVER_DOMAIN/login/,https://$SUB_ZULIP_APP.$HOMESERVER_DOMAIN/accounts/login/,https://$SUB_DOLIBARR_APP.$HOMESERVER_DOMAIN/,https://$SUB_METABASE.$HOMESERVER_DOMAIN/auth/login,https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login,https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN/en/login\"" $HOMESERVER_ABBREV $vw_username $vw_password)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "LDAP Services - Email" "\"https://$SUB_PENPOT.$HOMESERVER_DOMAIN/#/auth/login,https://$SUB_PIXELFED.$HOMESERVER_DOMAIN/login,https://$SUB_JOPLIN_APP.$HOMESERVER_DOMAIN/login\"" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN $vw_password)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "Mailu" "https://$SUB_MAILU.$HOMESERVER_DOMAIN/sso/login" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN $vw_password)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "Twenty" "https://$SUB_TWENTY.$HOMESERVER_DOMAIN/" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN $vw_password)"\n"
@@ -42997,6 +43139,7 @@ function emailFormattedCredentials()
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_MDCOLLAB_APP}-Admin" https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $MDCOLLAB_ADMIN_USERNAME $MDCOLLAB_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_SECRETSANTA_APP}-Admin" https://$SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $SECRETSANTA_ADMIN_USERNAME $SECRETSANTA_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_CALDIY_APP}-Admin" https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/auth/login $HOMESERVER_ABBREV $CALDIY_ADMIN_EMAIL_ADDRESS $CALDIY_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_KIMAI_APP}-Admin" https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN/en/login $HOMESERVER_ABBREV $KIMAI_ADMIN_USERNAME $KIMAI_ADMIN_PASSWORD)"\n"
 #ADD_NEW_FMT_CREDS_HERE
 
   # RelayServer
@@ -43758,6 +43901,9 @@ function getHeimdallOrderFromSub()
     "$SUB_ARTCRAFT_APP")
       order_num=215
       ;;
+    "$SUB_KIMAI_APP")
+      order_num=216
+      ;;
 #ADD_NEW_HEIMDALL_ORDER_HERE
     "$SUB_ADGUARD.$INT_DOMAIN_PREFIX")
       order_num=900
@@ -43808,18 +43954,18 @@ function initServiceDefaults()
 {
 #INIT_SERVICE_DEFAULTS_BEGIN
   HSHQ_REQUIRED_STACKS=adguard,authelia,duplicati,heimdall,mailu,openldap,portainer,syncthing,ofelia,uptimekuma
-  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,caldiy,biblecr,artcraft
+  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,caldiy,biblecr,artcraft,kimai
   DS_MEM_LOW=minimal
-  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
+  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
+  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
+  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
+  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
+  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
+  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
+  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
+  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
+  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
+  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
 #INIT_SERVICE_DEFAULTS_END
   if [ "$IS_HSHQ_DEV_TEST" = "true" ]; then
     HSHQ_OPTIONAL_STACKS=${HSHQ_OPTIONAL_STACKS},surfsense,ente,comfyui,perplexica,morphic,skyvern,openrag,openskills,sillytavern,suitecrm,secretsanta
@@ -45694,6 +45840,18 @@ function getScriptImageByContainerName()
     "artcraft-mcp")
       container_image=$IMG_ARTCRAFT_MCP
       ;;
+    "kimai-db")
+      container_image=mirror.gcr.io/mariadb:12.0.2-ubi10
+      ;;
+    "kimai-app")
+      container_image=$IMG_KIMAI_APP
+      ;;
+    "kimai-mcp")
+      container_image=$IMG_KIMAI_MCP
+      ;;
+    "kimai-redis")
+      container_image=mirror.gcr.io/valkey/valkey:alpine3.23
+      ;;
 #ADD_NEW_SCRIPT_IMG_BY_NAME_HERE
     *)
       ;;
@@ -45936,6 +46094,7 @@ function checkAddAllNewSvcs()
   checkAddVarsToServiceConfig "LibreChat" "LIBRECHAT_MONGODB_READONLYUSER=,LIBRECHAT_MONGODB_READONLYUSER_PASSWORD=" $CONFIG_FILE false
   checkAddServiceToConfig "BibleCR" "BIBLECR_INIT_ENV=false,BIBLECR_API_KEY=" $CONFIG_FILE false
   checkAddServiceToConfig "ArtCraft" "ARTCRAFT_INIT_ENV=false" $CONFIG_FILE false
+  checkAddServiceToConfig "Kimai" "KIMAI_INIT_ENV=false,KIMAI_ADMIN_USERNAME=,KIMAI_ADMIN_EMAIL_ADDRESS=,KIMAI_ADMIN_PASSWORD=,KIMAI_DATABASE_NAME=,KIMAI_DATABASE_ROOT_PASSWORD=,KIMAI_DATABASE_USER=,KIMAI_DATABASE_USER_PASSWORD=,KIMAI_DATABASE_READONLYUSER=,KIMAI_DATABASE_READONLYUSER_PASSWORD=,KIMAI_REDIS_PASSWORD=,KIMAI_APP_SECRET=,KIMAI_ADMIN_API_KEY=" $CONFIG_FILE false
 #ADD_NEW_ADD_SVC_CONFIG_HERE
   checkAddVarsToServiceConfig "Mailu" "MAILU_API_TOKEN=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "PhotoPrism" "PHOTOPRISM_INIT_ENV=false" $CONFIG_FILE false
@@ -106717,6 +106876,7 @@ function outputDBsList()
 "mdCollab" postgres mdcollab-db $MDCOLLAB_DATABASE_NAME $MDCOLLAB_DATABASE_READONLYUSER $MDCOLLAB_DATABASE_READONLYUSER_PASSWORD
 "SecretSanta" postgres secretsanta-db $SECRETSANTA_DATABASE_NAME $SECRETSANTA_DATABASE_READONLYUSER $SECRETSANTA_DATABASE_READONLYUSER_PASSWORD
 "CalDiy" postgres caldiy-db $CALDIY_DATABASE_NAME $CALDIY_DATABASE_READONLYUSER $CALDIY_DATABASE_READONLYUSER_PASSWORD
+"Kimai" mysql kimai-db $KIMAI_DATABASE_NAME $KIMAI_DATABASE_READONLYUSER $KIMAI_DATABASE_READONLYUSER_PASSWORD
 #ADD_NEW_AISTACK_DB_IMPORT_HERE
 EOFAS
 }
@@ -119605,6 +119765,7 @@ services:
     hostname: hermes-agent-gateway
     restart: unless-stopped
     env_file: stack.env
+    init: true
     security_opt:
       - no-new-privileges:true
     command: ["gateway", "run"]
@@ -119633,6 +119794,7 @@ services:
     hostname: hermes-agent-dashboard
     restart: unless-stopped
     env_file: stack.env
+    init: true
     security_opt:
       - no-new-privileges:true
     command: ["dashboard", "--host", "0.0.0.0", "--insecure", "--no-open"]
@@ -119656,6 +119818,7 @@ services:
     hostname: hermes-agent-terminal
     restart: unless-stopped
     env_file: stack.env
+    init: true
     tty: true
     stdin_open: true
     networks:
@@ -119675,6 +119838,7 @@ services:
 #    hostname: hermes-agent-camofox
 #    restart: unless-stopped
 #    env_file: stack.env
+#    init: true
 #    security_opt:
 #      - no-new-privileges:true
 #    networks:
@@ -119691,6 +119855,7 @@ services:
     hostname: hermes-agent-webui
     restart: unless-stopped
     env_file: stack.env
+    init: true
     security_opt:
       - no-new-privileges:true
     networks:
@@ -125334,7 +125499,7 @@ function installCalDiy()
   updateCaddyBlocks $SUB_CALDIY_APP $MANAGETLS_CALDIY_APP "$is_integrate_hshq" $NETDEFAULT_CALDIY_APP "$inner_block"
   insertSubAuthelia $SUB_CALDIY_APP.$HOMESERVER_DOMAIN bypass
   if ! [ "$is_integrate_hshq" = "false" ]; then
-    insertEnableSvcHeimdall caldiy "$FMLNAME_CALDIY_APP" $USERTYPE_CALDIY_APP "https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN" "caldiy.png" "$(getHeimdallOrderFromSub $SUB_CALDIY_APP $USERTYPE_CALDIY_APP)"
+    insertEnableSvcHeimdall caldiy "$FMLNAME_CALDIY_APP" $USERTYPE_CALDIY_APP "https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN" "caldiy.png" true "$(getHeimdallOrderFromSub $SUB_CALDIY_APP $USERTYPE_CALDIY_APP)"
     restartAllCaddyContainers
     checkAddDBConnection true caldiy "$FMLNAME_CALDIY_APP" postgres caldiy-db $CALDIY_DATABASE_NAME $CALDIY_DATABASE_USER $CALDIY_DATABASE_USER_PASSWORD
   fi
@@ -125924,6 +126089,330 @@ function performUpdateArtCraft()
       curImageList=mirror.gcr.io/linuxserver/craft-apps:v0.24.6-ls28,ghcr.io/jw2122-kiwi/artcraft-mcp:73fca6cbdb0076c0b1adcb9e0131e6f0571314fa
       image_update_map[0]="mirror.gcr.io/linuxserver/craft-apps:v0.24.6-ls28,mirror.gcr.io/linuxserver/craft-apps:v0.24.6-ls28"
       image_update_map[1]="ghcr.io/jw2122-kiwi/artcraft-mcp:73fca6cbdb0076c0b1adcb9e0131e6f0571314fa,ghcr.io/jw2122-kiwi/artcraft-mcp:73fca6cbdb0076c0b1adcb9e0131e6f0571314fa"
+    ;;
+    *)
+      is_upgrade_error=true
+      perform_update_report="ERROR ($perform_stack_name): Unknown version (v$perform_stack_ver)"
+      return
+    ;;
+  esac
+  upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
+  perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+# Kimai
+function installKimai()
+{
+  set +e
+  is_integrate_hshq=$1
+  checkDeleteStackAndDirectory kimai "Kimai"
+  cdRes=$?
+  if [ $cdRes -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName kimai-db)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName kimai-app)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName kimai-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  set -e
+  mkdir $HSHQ_STACKS_DIR/kimai
+  mkdir $HSHQ_STACKS_DIR/kimai/config
+  mkdir $HSHQ_STACKS_DIR/kimai/data
+  mkdir $HSHQ_STACKS_DIR/kimai/plugins
+  mkdir $HSHQ_STACKS_DIR/kimai/db
+  mkdir $HSHQ_STACKS_DIR/kimai/dbexport
+  chmod 777 $HSHQ_STACKS_DIR/kimai/dbexport
+  mkdir $HSHQ_NONBACKUP_DIR/kimai
+  mkdir $HSHQ_NONBACKUP_DIR/kimai/redis
+  initServicesCredentials
+  set +e
+  addUserMailu alias $KIMAI_ADMIN_USERNAME $HOMESERVER_DOMAIN $EMAIL_ADMIN_EMAIL_ADDRESS
+  KIMAI_ADMIN_PASSWORD_HASH=$(htpasswd -bnBC 10 "" $KIMAI_ADMIN_PASSWORD | tr -d ':\n')
+  outputConfigKimai
+  installStack kimai kimai-app "" $HOME/kimai.env
+  retVal=$?
+  if [ $retVal -ne 0 ]; then
+    return $retVal
+  fi
+  if ! [ "$KIMAI_INIT_ENV" = "true" ]; then
+    sendEmail -s "$FMLNAME_KIMAI_APP Admin Login Info" -b "$FMLNAME_KIMAI_APP Admin Username: $KIMAI_ADMIN_USERNAME\n$FMLNAME_KIMAI_APP Admin Email: $KIMAI_ADMIN_EMAIL_ADDRESS\n$FMLNAME_KIMAI_APP Admin Password: $KIMAI_ADMIN_PASSWORD\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
+    KIMAI_INIT_ENV=true
+    updateConfigVar KIMAI_INIT_ENV $KIMAI_INIT_ENV
+  fi
+  sleep 3
+  addMCPServerLiteLLM "kimai" "kim" "http://kimai-mcp:80/mcp" http none ""
+  addReadOnlyUserToDatabase Kimai mysql kimai-db $KIMAI_DATABASE_NAME root $KIMAI_DATABASE_ROOT_PASSWORD $HSHQ_STACKS_DIR/kimai/dbexport $KIMAI_DATABASE_READONLYUSER $KIMAI_DATABASE_READONLYUSER_PASSWORD
+  setUserAPIKeyKimai "admin" "$KIMAI_ADMIN_API_KEY" "MCP"
+  MYSQL_PWD="${KIMAI_DATABASE_USER_PASSWORD}" docker exec -i -e MYSQL_PWD kimai-db mariadb --batch --skip-column-names --default-character-set=utf8mb4 --protocol=TCP --host=127.0.0.1 --user="${KIMAI_DATABASE_USER}" "${KIMAI_DATABASE_NAME}" <<SQL
+START TRANSACTION;
+SET @tz := CONVERT(FROM_BASE64('$(printf '%s' "$TZ" | base64 -w0)') USING utf8mb4);
+INSERT INTO kimai2_configuration (name, value) VALUES ('defaults.customer.country', 'US') ON DUPLICATE KEY UPDATE value = 'US';INSERT INTO kimai2_configuration (name, value) VALUES ('defaults.customer.currency', 'USD') ON DUPLICATE KEY UPDATE value = 'USD';
+INSERT INTO kimai2_configuration (name, value) VALUES ('defaults.customer.timezone', @tz) ON DUPLICATE KEY UPDATE value = @tz;
+INSERT INTO kimai2_configuration (name, value) VALUES ('defaults.customer.language', 'en') ON DUPLICATE KEY UPDATE value = 'en';
+INSERT INTO kimai2_configuration (name, value) VALUES ('defaults.user.timezone', @tz) ON DUPLICATE KEY UPDATE value = @tz;
+INSERT INTO kimai2_configuration (name, value) VALUES ('defaults.user.language', 'en') ON DUPLICATE KEY UPDATE value = 'en';
+INSERT INTO kimai2_configuration (name, value) VALUES ('defaults.user.locale', 'en_US') ON DUPLICATE KEY UPDATE value = 'en_US';
+COMMIT;
+SQL
+
+  if [ -z "$FMLNAME_KIMAI_APP" ]; then
+    set +e
+    echo "ERROR: Formal name is empty, returning..."
+    return 1
+  fi
+  set -e
+  inner_block=""
+  inner_block=$inner_block">>https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN {\n"
+  inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_SAFEHEADER\n"
+  inner_block=$inner_block">>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>reverse_proxy http://kimai-app:8001 {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>respond 404\n"
+  inner_block=$inner_block">>}"
+  updateCaddyBlocks $SUB_KIMAI_APP $MANAGETLS_KIMAI_APP "$is_integrate_hshq" $NETDEFAULT_KIMAI_APP "$inner_block"
+  insertSubAuthelia $SUB_KIMAI_APP.$HOMESERVER_DOMAIN bypass
+  if ! [ "$is_integrate_hshq" = "false" ]; then
+    insertEnableSvcAll kimai "$FMLNAME_KIMAI_APP" $USERTYPE_KIMAI_APP "https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN" "kimai.png" "$(getHeimdallOrderFromSub $SUB_KIMAI_APP $USERTYPE_KIMAI_APP)"
+    restartAllCaddyContainers
+    checkAddDBConnection true kimai "$FMLNAME_KIMAI_APP" mysql kimai-db $KIMAI_DATABASE_NAME $KIMAI_DATABASE_USER $KIMAI_DATABASE_USER_PASSWORD
+  fi
+}
+
+function outputConfigKimai()
+{
+  cat <<EOFMT > $HOME/kimai-compose.yml
+$STACK_VERSION_PREFIX kimai $(getScriptStackVersion kimai)
+
+services:
+  kimai-db:
+    image: $(getScriptImageByContainerName kimai-db)
+    container_name: kimai-db
+    hostname: kimai-db
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    command: mysqld --innodb-buffer-pool-size=128M --transaction-isolation=READ-COMMITTED --character-set-server=utf8mb4 --collation-server=utf8mb4_bin --max-connections=512 --innodb-rollback-on-timeout=OFF --innodb-lock-wait-timeout=120
+    networks:
+      - int-kimai-net
+      - dock-dbs-net
+    volumes:
+      - v-kimai-db:/var/lib/mysql
+      - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/kimai/dbexport:/dbexport
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.kimai-hourly-db.schedule=@every 1h"
+      - "ofelia.job-exec.kimai-hourly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.kimai-hourly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.kimai-hourly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.kimai-hourly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.kimai-hourly-db.email-from=Kimai Hourly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.kimai-hourly-db.mail-only-on-error=true"
+      - "ofelia.job-exec.kimai-monthly-db.schedule=0 0 8 1 * *"
+      - "ofelia.job-exec.kimai-monthly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.kimai-monthly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.kimai-monthly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.kimai-monthly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.kimai-monthly-db.email-from=Kimai Monthly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.kimai-monthly-db.mail-only-on-error=false"
+
+  kimai-app:
+    image: $(getScriptImageByContainerName kimai-app)
+    container_name: kimai-app
+    hostname: kimai-app
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - kimai-db
+    networks:
+      - int-kimai-net
+      - dock-ldap-net
+      - dock-ext-net
+      - dock-internalmail-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-kimai-data:/opt/kimai/var/data
+      - v-kimai-plugins:/opt/kimai/var/plugins
+      - \${PORTAINER_HSHQ_STACKS_DIR}/kimai/config/local.yaml:/opt/kimai/config/packages/local.yaml
+
+  kimai-mcp:
+    image: $(getScriptImageByContainerName kimai-mcp)
+    container_name: kimai-mcp
+    hostname: kimai-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-kimai-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+volumes:
+  v-kimai-db:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/kimai/db
+  v-kimai-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/kimai/data
+  v-kimai-plugins:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/kimai/plugins
+
+networks:
+  dock-proxy-net:
+    name: dock-proxy
+    external: true
+  dock-internalmail-net:
+    name: dock-internalmail
+    external: true
+  dock-ldap-net:
+    name: dock-ldap
+    external: true
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-dbs-net:
+    name: dock-dbs
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-kimai-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+
+EOFMT
+  cat <<EOFMT > $HOME/kimai.env
+TZ=\${PORTAINER_TZ}
+MYSQL_DATABASE=$KIMAI_DATABASE_NAME
+MYSQL_ROOT_PASSWORD=$KIMAI_DATABASE_ROOT_PASSWORD
+MYSQL_USER=$KIMAI_DATABASE_USER
+MYSQL_PASSWORD=$KIMAI_DATABASE_USER_PASSWORD
+DATABASE_URL=mysql://${KIMAI_DATABASE_USER}:${KIMAI_DATABASE_USER_PASSWORD}@kimai-db:3306/${KIMAI_DATABASE_NAME}?charset=utf8mb4
+APP_SECRET=$KIMAI_APP_SECRET
+DEFAULT_URI=https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN
+TRUSTED_HOSTS="^(${SUB_KIMAI_APP//./\\.}\.${HOMESERVER_DOMAIN//./\\.}|127\.0\.0\.1|localhost|kimai-app)\$"
+MAILER_FROM=$KIMAI_ADMIN_EMAIL_ADDRESS
+MAILER_URL=smtp://${SMTP_HOSTNAME}:${SMTP_HOSTPORT}
+TRUSTED_PROXIES=$DOCKER_NETWORK_RESERVED_RANGE
+CORS_ALLOW_ORIGIN=https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN
+APP_ENV=prod
+ADMINMAIL=$KIMAI_ADMIN_EMAIL_ADDRESS
+ADMINPASS=$KIMAI_ADMIN_PASSWORD
+KIMAI_BASE_URL=http://kimai-app:8001
+MCP_SERVER_PORT=80
+ALLOW_ALL_AGGREGATE=false
+IS_STATEFUL=false
+EOFMT
+  cat <<EOFMT > $HSHQ_STACKS_DIR/kimai/config/local.yaml
+kimai:
+    ldap:
+        activate: true
+        connection:
+            host: "${LDAP_URI}"
+            useStartTls: true
+            username: "${LDAP_READONLY_USER_BIND_DN}"
+            password: "${LDAP_READONLY_USER_PASSWORD}"
+        user:
+            baseDn: "${LDAP_BASE_DN}"
+            usernameAttribute: "uid"
+            filter: "(&(objectClass=person)(|(memberOf=cn=${LDAP_ADMIN_USER_GROUP_NAME},ou=groups,${LDAP_BASE_DN})(memberOf=cn=${LDAP_PRIMARY_USER_GROUP_NAME},ou=groups,${LDAP_BASE_DN})))"
+            attributes:
+                - { ldap_attr: "uid", user_method: setUserIdentifier }
+                - { ldap_attr: "cn", user_method: setAlias }
+                - { ldap_attr: "mail", user_method: setEmail }
+        role:
+            baseDn: "ou=groups,${LDAP_BASE_DN}"
+            filter: "(|(cn=${LDAP_ADMIN_USER_GROUP_NAME})(cn=${LDAP_PRIMARY_USER_GROUP_NAME}))"
+            groups:
+                - { ldap_value: "${LDAP_ADMIN_USER_GROUP_NAME}", role: ROLE_ADMIN }
+                - { ldap_value: "${LDAP_PRIMARY_USER_GROUP_NAME}", role: ROLE_USER }
+
+EOFMT
+}
+
+function setUserAPIKeyKimai()
+{
+  local add_kimai_user="$1"
+  local add_kimai_api_key="$2"
+  local api_key_label="$3"
+  local started=$SECONDS
+  [[ -n "${TZ:-}" && ${#TZ} -le 255 ]] || { printf 'TZ must be set and at most 255 characters\n' >&2; return 1; }
+  until [[ "$(MYSQL_PWD="${KIMAI_DATABASE_USER_PASSWORD}" docker exec -e MYSQL_PWD kimai-db mariadb --batch --skip-column-names --default-character-set=utf8mb4 --protocol=TCP --host=127.0.0.1 --user="${KIMAI_DATABASE_USER}" "${KIMAI_DATABASE_NAME}" -e "SELECT 1 FROM DUAL WHERE EXISTS (SELECT 1 FROM kimai2_users WHERE username = CONVERT(FROM_BASE64('$(printf '%s' "$add_kimai_user" | base64 -w0)') USING utf8mb4)) AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'kimai2_access_token')" 2>/dev/null)" == "1" ]]
+  do
+    if (( SECONDS - started >= 300 )); then
+      printf 'Timed out waiting for the Kimai schema and user "%s"\n' "$add_kimai_user" >&2
+      return 1
+    fi
+    sleep 2
+  done
+  MYSQL_PWD="${KIMAI_DATABASE_USER_PASSWORD}" docker exec -i -e MYSQL_PWD kimai-db mariadb --batch --skip-column-names --default-character-set=utf8mb4 --protocol=TCP --host=127.0.0.1 --user="${KIMAI_DATABASE_USER}" "${KIMAI_DATABASE_NAME}" <<SQL
+START TRANSACTION;
+SET @label := CONVERT(FROM_BASE64('$(printf '%s' "$api_key_label" | base64 -w0)') USING utf8mb4);
+SET @newtoken := CONVERT(FROM_BASE64('$(printf '%s' "$add_kimai_api_key" | base64 -w0)') USING utf8mb4);
+SET @tz := CONVERT(FROM_BASE64('$(printf '%s' "$TZ" | base64 -w0)') USING utf8mb4);
+SELECT id INTO @uid FROM kimai2_users WHERE username = CONVERT(FROM_BASE64('$(printf '%s' "$add_kimai_user" | base64 -w0)') USING utf8mb4) FOR UPDATE;
+SET @token := (SELECT token FROM kimai2_access_token WHERE user_id = @uid AND name = @label AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP()) ORDER BY id DESC LIMIT 1);
+INSERT INTO kimai2_access_token (user_id, token, name, last_usage, expires_at) SELECT @uid, @newtoken, @label, NULL, NULL FROM DUAL WHERE @uid IS NOT NULL AND @token IS NULL;
+SET @token := COALESCE(@token, (SELECT token FROM kimai2_access_token WHERE id = LAST_INSERT_ID() AND user_id = @uid));
+INSERT INTO kimai2_user_preferences (user_id, name, value) SELECT @uid, '__wizards__', 'intro,profile' FROM DUAL WHERE @uid IS NOT NULL ON DUPLICATE KEY UPDATE value = CASE WHEN kimai2_user_preferences.value IS NULL OR kimai2_user_preferences.value = '' THEN 'intro,profile' WHEN FIND_IN_SET('intro', kimai2_user_preferences.value) = 0 AND FIND_IN_SET('profile', kimai2_user_preferences.value) = 0 THEN CONCAT(kimai2_user_preferences.value, ',intro,profile') WHEN FIND_IN_SET('intro', kimai2_user_preferences.value) = 0 THEN CONCAT(kimai2_user_preferences.value, ',intro') WHEN FIND_IN_SET('profile', kimai2_user_preferences.value) = 0 THEN CONCAT(kimai2_user_preferences.value, ',profile') ELSE kimai2_user_preferences.value END;
+INSERT INTO kimai2_user_preferences (user_id, name, value) SELECT @uid, 'timezone', @tz FROM DUAL WHERE @uid IS NOT NULL ON DUPLICATE KEY UPDATE value = @tz;
+INSERT INTO kimai2_user_preferences (user_id, name, value) SELECT @uid, 'language', 'en' FROM DUAL WHERE @uid IS NOT NULL ON DUPLICATE KEY UPDATE value = 'en';
+INSERT INTO kimai2_user_preferences (user_id, name, value) SELECT @uid, 'locale', 'en_US' FROM DUAL WHERE @uid IS NOT NULL ON DUPLICATE KEY UPDATE value = 'en_US';
+INSERT INTO kimai2_user_preferences (user_id, name, value) SELECT @uid, 'first_weekday', 'sunday' FROM DUAL WHERE @uid IS NOT NULL ON DUPLICATE KEY UPDATE value = 'sunday';
+INSERT INTO kimai2_access_token (user_id, token, name, last_usage, expires_at) SELECT NULL, NULL, NULL, NULL, NULL FROM DUAL WHERE @token IS NULL;
+COMMIT;
+SQL
+}
+
+function performUpdateKimai()
+{
+  perform_stack_name=kimai
+  prepPerformUpdate
+  if [ $? -ne 0 ]; then return 1; fi
+  # The current version is included as a placeholder for when the next version arrives.
+  case "$perform_stack_ver" in
+    1)
+      newVer=v1
+      curImageList=mirror.gcr.io/mariadb:12.0.2-ubi10,mirror.gcr.io/kimai/kimai2:2.75.0,ghcr.io/homeserverhq/kimai-mcp:v1.0
+      image_update_map[0]="mirror.gcr.io/mariadb:12.0.2-ubi10,mirror.gcr.io/mariadb:12.0.2-ubi10"
+      image_update_map[1]="mirror.gcr.io/kimai/kimai2:2.75.0,mirror.gcr.io/kimai/kimai2:2.75.0"
+      image_update_map[2]="ghcr.io/homeserverhq/kimai-mcp:v1.0,ghcr.io/homeserverhq/kimai-mcp:v1.0"
     ;;
     *)
       is_upgrade_error=true
@@ -135135,7 +135624,7 @@ EOFMT
 TZ=\${PORTAINER_TZ}
 LOGIN=$DBGATE_ADMIN_USERNAME
 PASSWORD=$DBGATE_ADMIN_PASSWORD
-CONNECTIONS=ActivePieces,Adminer,Automatisch,Budibase,Calcom,Discourse,Dolibarr,EasyAppointments,EspoCRM,Firefly,FrappeHR,FreshRSS,Ghost,Gitea,Gitlab,Guacamole,HomeAssistant,Huginn,Immich,Invidious,InvoiceNinja,InvoiceShelf,Kanboard,Keila,KillBill,KillBillAPI,Langfuse,Linkwarden,Mastodon,Matomo,Matrix,Mealie,MeshCentral,Metabase,MindsDB,MintHCM,n8n,Nextcloud,Odoo,Ombi,OpenProject,Paperless,Pastefy,PeerTube,Penpot,PhotoPrism,Piped,Pixelfed,Rallly,Revolt,Shlink,SpeedtestTrackerLocal,SpeedtestTrackerVPN,StandardNotes,Twenty,Vaultwarden,Wallabag,Wekan,Wikijs,WordPress,Yamtrack,Zammad,Zulip,Taiga,OpenSign,DocuSeal,ControlR,Akaunting,Axelor,Langflow,Firecrawl,LibreChat,OpenWebUI,Khoj,LobeChat,RAGFlow,Dify,MindsDB,WaterCrawl,Flowise,NocoDB,Ente,Morphic,DocsGPT,Memos,Speakr,Monica,AFFiNE,Joplin,Superset,LiteLLM,Langfuse,Skyvern,Wger,WorkoutCool,SuiteCRM,HedgeDoc,BasicMemory,Cognee,LightRAG,mdCollab,SecretSanta,CalDiy
+CONNECTIONS=ActivePieces,Adminer,Automatisch,Budibase,Calcom,Discourse,Dolibarr,EasyAppointments,EspoCRM,Firefly,FrappeHR,FreshRSS,Ghost,Gitea,Gitlab,Guacamole,HomeAssistant,Huginn,Immich,Invidious,InvoiceNinja,InvoiceShelf,Kanboard,Keila,KillBill,KillBillAPI,Langfuse,Linkwarden,Mastodon,Matomo,Matrix,Mealie,MeshCentral,Metabase,MindsDB,MintHCM,n8n,Nextcloud,Odoo,Ombi,OpenProject,Paperless,Pastefy,PeerTube,Penpot,PhotoPrism,Piped,Pixelfed,Rallly,Revolt,Shlink,SpeedtestTrackerLocal,SpeedtestTrackerVPN,StandardNotes,Twenty,Vaultwarden,Wallabag,Wekan,Wikijs,WordPress,Yamtrack,Zammad,Zulip,Taiga,OpenSign,DocuSeal,ControlR,Akaunting,Axelor,Langflow,Firecrawl,LibreChat,OpenWebUI,Khoj,LobeChat,RAGFlow,Dify,MindsDB,WaterCrawl,Flowise,NocoDB,Ente,Morphic,DocsGPT,Memos,Speakr,Monica,AFFiNE,Joplin,Superset,LiteLLM,Langfuse,Skyvern,Wger,WorkoutCool,SuiteCRM,HedgeDoc,BasicMemory,Cognee,LightRAG,mdCollab,SecretSanta,CalDiy,Kimai
 LABEL_ActivePieces=ActivePieces
 ENGINE_ActivePieces=postgres@dbgate-plugin-postgres
 SERVER_ActivePieces=activepieces-db
@@ -135843,6 +136332,13 @@ DATABASE_CalDiy=CALDIY_DATABASE_NAME
 USER_CalDiy=CALDIY_DATABASE_USER
 PASSWORD_CalDiy=CALDIY_DATABASE_USER_PASSWORD
 PORT_CalDiy=5432
+LABEL_Kimai=Kimai
+ENGINE_Kimai=mysql@dbgate-plugin-mysql
+SERVER_Kimai=kimai-db
+DATABASE_Kimai=KIMAI_DATABASE_NAME
+USER_Kimai=KIMAI_DATABASE_USER
+PASSWORD_Kimai=KIMAI_DATABASE_USER_PASSWORD
+PORT_Kimai=3306
 EOFMT
 #DBGATE_OUTPUT_CONFIG_ENV_END
 }
@@ -136774,6 +137270,14 @@ SQLPAD_CONNECTIONS__caldiy__username=$CALDIY_DATABASE_USER
 SQLPAD_CONNECTIONS__caldiy__password=$CALDIY_DATABASE_USER_PASSWORD
 SQLPAD_CONNECTIONS__caldiy__multiStatementTransactionEnabled='false'
 SQLPAD_CONNECTIONS__caldiy__idleTimeoutSeconds=900
+SQLPAD_CONNECTIONS__kimai__name=Kimai
+SQLPAD_CONNECTIONS__kimai__driver=mysql
+SQLPAD_CONNECTIONS__kimai__host=kimai-db
+SQLPAD_CONNECTIONS__kimai__database=$KIMAI_DATABASE_NAME
+SQLPAD_CONNECTIONS__kimai__username=$KIMAI_DATABASE_USER
+SQLPAD_CONNECTIONS__kimai__password=$KIMAI_DATABASE_USER_PASSWORD
+SQLPAD_CONNECTIONS__kimai__multiStatementTransactionEnabled='false'
+SQLPAD_CONNECTIONS__kimai__idleTimeoutSeconds=900
 EOFSP
 #SQLPAD_OUTPUT_CONFIG_ENV_END
 }
