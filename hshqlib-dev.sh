@@ -30969,7 +30969,8 @@ EOFIM
         --arg ragflow_api_key "$newuser_ragflow_api_key" \
         --arg biblecr_api_key "$BIBLECR_API_KEY" \
         --arg kimai_api_key "$newuser_kimai_api_key" \
-        '{immich_api_key: $immich_api_key, nextcloud_api_key: $nextcloud_api_key, paperless_api_key: $paperless_api_key, opennotebook_api_key: $opennotebook_api_key, linkwarden_api_key: $linkwarden_api_key, hedgedoc_api_key: $hedgedoc_api_key, mealie_api_key: $mealie_api_key, presenton_api_key: $presenton_api_key, twenty_api_key: $twenty_api_key, ragflow_api_key: $ragflow_api_key, biblecr_api_key: $biblecr_api_key, kimai_api_key: $kimai_api_key}')
+        --arg chatwoot_api_key "$newuser_chatwoot_api_key" \
+        '{immich_api_key: $immich_api_key, nextcloud_api_key: $nextcloud_api_key, paperless_api_key: $paperless_api_key, opennotebook_api_key: $opennotebook_api_key, linkwarden_api_key: $linkwarden_api_key, hedgedoc_api_key: $hedgedoc_api_key, mealie_api_key: $mealie_api_key, presenton_api_key: $presenton_api_key, twenty_api_key: $twenty_api_key, ragflow_api_key: $ragflow_api_key, biblecr_api_key: $biblecr_api_key, kimai_api_key: $kimai_api_key, chatwoot_api_key: $chatwoot_api_key}')
     curl -s -X POST "https://$SUB_OPENWEBUI_APP.$HOMESERVER_DOMAIN/api/v1/tools/id/mcpkeyvault_tool/valves/user/update" -H "Authorization: Bearer $OPENWEBUI_PU_API_KEY" -H "Content-Type: application/json" -d "$jsonbody" > /dev/null 2>&1
     docker exec openwebui-db bash -lc "PGPASSWORD=\"\$POSTGRES_PASSWORD\" psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -v ON_ERROR_STOP=1 -c \"INSERT INTO access_grant (id, resource_type, resource_id, principal_type, principal_id, permission, created_at) VALUES (gen_random_uuid()::text, 'knowledge', '$AUTOKB_PKB_REMOTE_TARGET_ID', 'user', '$OPENWEBUI_PU_UUID', 'read', EXTRACT(EPOCH FROM NOW())::bigint);\""
   fi
@@ -32894,6 +32895,7 @@ function loadPinnedDockerImages()
   IMG_KIMAI_APP=mirror.gcr.io/kimai/kimai2:2.75.0
   IMG_KIMAI_MCP=ghcr.io/homeserverhq/kimai-mcp:v1.0
   IMG_CHATWOOT_APP=mirror.gcr.io/chatwoot/chatwoot:v4.20.3-ce
+  IMG_CHATWOOT_MCP=ghcr.io/homeserverhq/chatwoot-mcp:v1.0
 #ADD_NEW_IMAGES_HERE
 }
 
@@ -33641,6 +33643,7 @@ function pullDockerImages()
   buildOrPullImage $IMG_KIMAI_APP
   buildOrPullImage $IMG_KIMAI_MCP
   buildOrPullImage $IMG_CHATWOOT_APP
+  buildOrPullImage $IMG_CHATWOOT_MCP
 #ADD_NEW_PULL_DOCKER_IMAGES_HERE
 }
 
@@ -46035,6 +46038,9 @@ function getScriptImageByContainerName()
       ;;
     "chatwoot-redis")
       container_image=mirror.gcr.io/valkey/valkey:alpine3.23
+      ;;
+    "chatwoot-mcp")
+      container_image=$IMG_CHATWOOT_MCP
       ;;
 #ADD_NEW_SCRIPT_IMG_BY_NAME_HERE
     *)
@@ -124196,6 +124202,11 @@ whitelist:
       evt.Meta.target_fqdn == '$SUB_WORDPRESS.$HOMESERVER_DOMAIN' &&
       evt.Meta.http_status in ['404', '403'] &&
       evt.Meta.http_path matches '^/(wp-json|wp-admin)'
+    - >-
+      evt.Meta.service == 'http' &&
+      evt.Meta.http_status == '200' &&
+      evt.Meta.target_fqdn in ['$SUB_LITELLM_APP.$HOMESERVER_DOMAIN', '$SUB_OPENWEBUI_APP.$HOMESERVER_DOMAIN'] &&
+      evt.Parsed.verb in ['GET', 'HEAD']
 EOFMT
 }
 
@@ -126335,7 +126346,7 @@ function installKimai()
     return $retVal
   fi
   if ! [ "$KIMAI_INIT_ENV" = "true" ]; then
-    sendEmail -s "$FMLNAME_KIMAI_APP Admin Login Info" -b "$FMLNAME_KIMAI_APP Admin Email: $KIMAI_ADMIN_EMAIL_ADDRESS\n$FMLNAME_KIMAI_APP Admin Password: $KIMAI_ADMIN_PASSWORD\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
+    sendEmail -s "$FMLNAME_KIMAI_APP Admin Login Info" -b "$FMLNAME_KIMAI_APP Admin Email: $KIMAI_ADMIN_EMAIL_ADDRESS\n$FMLNAME_KIMAI_APP Admin Password: $KIMAI_ADMIN_PASSWORD\nADMIN API KEY: $KIMAI_ADMIN_API_KEY\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
     KIMAI_INIT_ENV=true
     updateConfigVar KIMAI_INIT_ENV $KIMAI_INIT_ENV
   fi
@@ -126354,7 +126365,6 @@ INSERT INTO kimai2_configuration (name, value) VALUES ('defaults.user.language',
 INSERT INTO kimai2_configuration (name, value) VALUES ('defaults.user.locale', 'en_US') ON DUPLICATE KEY UPDATE value = 'en_US';
 COMMIT;
 SQL
-
   if [ -z "$FMLNAME_KIMAI_APP" ]; then
     set +e
     echo "ERROR: Formal name is empty, returning..."
@@ -126530,6 +126540,7 @@ KIMAI_BASE_URL=http://kimai-app:8001
 MCP_SERVER_PORT=80
 ALLOW_ALL_AGGREGATE=false
 IS_STATEFUL=false
+KIMAI_PUBLIC_URL=https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/kimai/config/local.yaml
 kimai:
@@ -126638,6 +126649,10 @@ function installChatwoot()
   if [ $? -ne 0 ]; then
     return 1
   fi
+  buildOrPullImage $(getScriptImageByContainerName chatwoot-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
   set -e
   mkdir $HSHQ_STACKS_DIR/chatwoot
   mkdir $HSHQ_STACKS_DIR/chatwoot/config
@@ -126655,18 +126670,19 @@ function installChatwoot()
   if [ $retVal -ne 0 ]; then
     return $retVal
   fi
-  if ! [ "$CHATWOOT_INIT_ENV" = "true" ]; then
-    sendEmail -s "$FMLNAME_CHATWOOT_APP Admin Login Info" -b "$FMLNAME_CHATWOOT_APP Admin Email: $CHATWOOT_ADMIN_EMAIL_ADDRESS\n$FMLNAME_CHATWOOT_APP Admin Password: $CHATWOOT_ADMIN_PASSWORD\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
-    CHATWOOT_INIT_ENV=true
-    updateConfigVar CHATWOOT_INIT_ENV $CHATWOOT_INIT_ENV
-  fi
   sleep 3
+  addMCPServerLiteLLM "chatwoot" "cwo" "http://chatwoot-mcp:80/mcp" http none ""
   bootstrapAdminChatwoot
   addReadOnlyUserToDatabase Chatwoot postgres chatwoot-db $CHATWOOT_DATABASE_NAME $CHATWOOT_DATABASE_USER $CHATWOOT_DATABASE_USER_PASSWORD $HSHQ_STACKS_DIR/chatwoot/dbexport $CHATWOOT_DATABASE_READONLYUSER $CHATWOOT_DATABASE_READONLYUSER_PASSWORD
   if [ -z "$FMLNAME_CHATWOOT_APP" ]; then
     set +e
     echo "ERROR: Formal name is empty, returning..."
     return 1
+  fi
+  if ! [ "$CHATWOOT_INIT_ENV" = "true" ]; then
+    sendEmail -s "$FMLNAME_CHATWOOT_APP Admin Login Info" -b "$FMLNAME_CHATWOOT_APP Admin Email: $CHATWOOT_ADMIN_EMAIL_ADDRESS\n$FMLNAME_CHATWOOT_APP Admin Password: $CHATWOOT_ADMIN_PASSWORD\nADMIN API KEY: $CHATWOOT_ADMIN_API_KEY\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
+    CHATWOOT_INIT_ENV=true
+    updateConfigVar CHATWOOT_INIT_ENV $CHATWOOT_INIT_ENV
   fi
   set -e
   inner_block=""
@@ -126794,6 +126810,22 @@ services:
       - dock-dbs-net
       - int-chatwoot-net
 
+  chatwoot-mcp:
+    image: $(getScriptImageByContainerName chatwoot-mcp)
+    container_name: chatwoot-mcp
+    hostname: chatwoot-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-chatwoot-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
 volumes:
   v-chatwoot-data:
     driver: local
@@ -126853,6 +126885,11 @@ LOG_LEVEL=info
 LOG_SIZE=500
 ENABLE_PUSH_RELAY_SERVER=true
 INSTALLATION_ENV=docker
+CHATWOOT_BASE_URL=http://chatwoot-app:3000
+MCP_SERVER_PORT=80
+ALLOW_ALL_AGGREGATE=false=false
+IS_STATEFUL=false
+CHATWOOT_PUBLIC_URL=https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN
 EOFMT
 }
 
@@ -126990,10 +127027,11 @@ function performUpdateChatwoot()
   case "$perform_stack_ver" in
     1)
       newVer=v1
-      curImageList=mirror.gcr.io/pgvector/pgvector:pg17,mirror.gcr.io/chatwoot/chatwoot:v4.20.3-ce,mirror.gcr.io/valkey/valkey:alpine3.23
+      curImageList=mirror.gcr.io/pgvector/pgvector:pg17,mirror.gcr.io/chatwoot/chatwoot:v4.20.3-ce,mirror.gcr.io/valkey/valkey:alpine3.23,ghcr.io/homeserverhq/chatwoot-mcp:v1.0
       image_update_map[0]="mirror.gcr.io/pgvector/pgvector:pg17,mirror.gcr.io/pgvector/pgvector:pg17"
       image_update_map[1]="mirror.gcr.io/chatwoot/chatwoot:v4.20.3-ce,mirror.gcr.io/chatwoot/chatwoot:v4.20.3-ce"
       image_update_map[2]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
+      image_update_map[3]="ghcr.io/homeserverhq/chatwoot-mcp:v1.0,ghcr.io/homeserverhq/chatwoot-mcp:v1.0"
     ;;
     *)
       is_upgrade_error=true
