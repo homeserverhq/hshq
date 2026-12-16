@@ -127138,6 +127138,7 @@ function installOpenDesign()
     echo "ERROR: Formal name is empty, returning..."
     return 1
   fi
+  addMCPServerLiteLLM "opendesign" "ode" "http://opendesign-app:7457/mcp" http none ""
   set -e
   inner_block=""
   inner_block=$inner_block">>https://$SUB_OPENDESIGN_APP.$HOMESERVER_DOMAIN {\n"
@@ -127302,6 +127303,7 @@ OD_MCP_LOG_LEVEL=info
 LITELLM_AUTH_KEY=$LITELLM_AUTH_KEY
 OPENCODE_CONFIG=/run/secrets/opencode.json
 npm_config_cache=/home/open-design/.cache/opencode/npm
+OD_PUBLIC_BASE_URL=https://$SUB_OPENDESIGN_APP.$HOMESERVER_DOMAIN
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/opendesign/config/opendesign-mcp-tokens.json
 {
