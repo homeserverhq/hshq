@@ -41319,7 +41319,7 @@ function initServicesCredentials()
     updateConfigVar CHATWOOT_ADMIN_EMAIL_ADDRESS $CHATWOOT_ADMIN_EMAIL_ADDRESS
   fi
   if [ -z "$CHATWOOT_ADMIN_PASSWORD" ]; then
-    CHATWOOT_ADMIN_PASSWORD=$(pwgen -c -n 32 1)
+    CHATWOOT_ADMIN_PASSWORD=$(getPasswordWithSymbol 32)
     updateConfigVar CHATWOOT_ADMIN_PASSWORD $CHATWOOT_ADMIN_PASSWORD
   fi
   if [ -z "$CHATWOOT_DATABASE_NAME" ]; then
@@ -43080,8 +43080,8 @@ function emailVaultwardenCredentials()
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_MDCOLLAB_APP}-Admin" https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $MDCOLLAB_ADMIN_USERNAME $MDCOLLAB_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_SECRETSANTA_APP}-Admin" https://$SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $SECRETSANTA_ADMIN_USERNAME $SECRETSANTA_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_CALDIY_APP}-Admin" https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/auth/login $HOMESERVER_ABBREV $CALDIY_ADMIN_EMAIL_ADDRESS $CALDIY_ADMIN_PASSWORD)"\n"
-  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_KIMAI_APP}-Admin" https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN/en/login $HOMESERVER_ABBREV $KIMAI_ADMIN_USERNAME $KIMAI_ADMIN_PASSWORD)"\n"
-  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_CHATWOOT_APP}-Admin" https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $CHATWOOT_ADMIN_USERNAME $CHATWOOT_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_KIMAI_APP}-Admin" https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN/en/login $HOMESERVER_ABBREV $KIMAI_ADMIN_EMAIL_ADDRESS $KIMAI_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_CHATWOOT_APP}-Admin" https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN/app/login $HOMESERVER_ABBREV $CHATWOOT_ADMIN_EMAIL_ADDRESS $CHATWOOT_ADMIN_PASSWORD)"\n"
 #ADD_NEW_VW_CREDS_HERE
 
   # RelayServer
@@ -43310,8 +43310,8 @@ function emailFormattedCredentials()
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_MDCOLLAB_APP}-Admin" https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $MDCOLLAB_ADMIN_USERNAME $MDCOLLAB_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_SECRETSANTA_APP}-Admin" https://$SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $SECRETSANTA_ADMIN_USERNAME $SECRETSANTA_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_CALDIY_APP}-Admin" https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/auth/login $HOMESERVER_ABBREV $CALDIY_ADMIN_EMAIL_ADDRESS $CALDIY_ADMIN_PASSWORD)"\n"
-  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_KIMAI_APP}-Admin" https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN/en/login $HOMESERVER_ABBREV $KIMAI_ADMIN_USERNAME $KIMAI_ADMIN_PASSWORD)"\n"
-  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_CHATWOOT_APP}-Admin" https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $CHATWOOT_ADMIN_USERNAME $CHATWOOT_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_KIMAI_APP}-Admin" https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN/en/login $HOMESERVER_ABBREV $KIMAI_ADMIN_EMAIL_ADDRESS $KIMAI_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_CHATWOOT_APP}-Admin" https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN/app/login $HOMESERVER_ABBREV $CHATWOOT_ADMIN_EMAIL_ADDRESS $CHATWOOT_ADMIN_PASSWORD)"\n"
 #ADD_NEW_FMT_CREDS_HERE
 
   # RelayServer
@@ -124146,6 +124146,8 @@ SecAction "id:9103004,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetById=930120;
 SecRule SERVER_NAME "@rx ^$SUB_HERMES_AGENT_WEBUI\." "id:9102400,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
     SecRule REQUEST_URI "@rx ^/api/"
 
+SecRule SERVER_NAME "@rx ^$SUB_CHATWOOT_APP\." "id:9102500,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetByTag=OWASP_CRS;REQUEST_COOKIES:cw_d_session_info"
+
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/crowdsec/hshq-behavior.yaml
 # =====================================================================
@@ -126333,7 +126335,7 @@ function installKimai()
     return $retVal
   fi
   if ! [ "$KIMAI_INIT_ENV" = "true" ]; then
-    sendEmail -s "$FMLNAME_KIMAI_APP Admin Login Info" -b "$FMLNAME_KIMAI_APP Admin Username: $KIMAI_ADMIN_USERNAME\n$FMLNAME_KIMAI_APP Admin Email: $KIMAI_ADMIN_EMAIL_ADDRESS\n$FMLNAME_KIMAI_APP Admin Password: $KIMAI_ADMIN_PASSWORD\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
+    sendEmail -s "$FMLNAME_KIMAI_APP Admin Login Info" -b "$FMLNAME_KIMAI_APP Admin Email: $KIMAI_ADMIN_EMAIL_ADDRESS\n$FMLNAME_KIMAI_APP Admin Password: $KIMAI_ADMIN_PASSWORD\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
     KIMAI_INIT_ENV=true
     updateConfigVar KIMAI_INIT_ENV $KIMAI_INIT_ENV
   fi
@@ -126654,7 +126656,7 @@ function installChatwoot()
     return $retVal
   fi
   if ! [ "$CHATWOOT_INIT_ENV" = "true" ]; then
-    sendEmail -s "$FMLNAME_CHATWOOT_APP Admin Login Info" -b "$FMLNAME_CHATWOOT_APP Admin Username: $CHATWOOT_ADMIN_USERNAME\n$FMLNAME_CHATWOOT_APP Admin Email: $CHATWOOT_ADMIN_EMAIL_ADDRESS\n$FMLNAME_CHATWOOT_APP Admin Password: $CHATWOOT_ADMIN_PASSWORD\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
+    sendEmail -s "$FMLNAME_CHATWOOT_APP Admin Login Info" -b "$FMLNAME_CHATWOOT_APP Admin Email: $CHATWOOT_ADMIN_EMAIL_ADDRESS\n$FMLNAME_CHATWOOT_APP Admin Password: $CHATWOOT_ADMIN_PASSWORD\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
     CHATWOOT_INIT_ENV=true
     updateConfigVar CHATWOOT_INIT_ENV $CHATWOOT_INIT_ENV
   fi
