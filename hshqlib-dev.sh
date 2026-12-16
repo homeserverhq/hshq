@@ -20834,6 +20834,7 @@ function checkUpdateVersion()
     return
   fi
   is_update_performed=false
+  is_crowdsec_config_updated=false
   if [ $HSHQ_VERSION -lt $HSHQ_LIB_SCRIPT_VERSION ]; then
     set +e
     checkAddAllNewSvcs
@@ -21463,6 +21464,12 @@ function checkUpdateVersion()
     echo "Updating to Version 253..."
     version253Update
     HSHQ_VERSION=253
+    updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
+  fi
+  if [ $HSHQ_VERSION -lt 254 ]; then
+    echo "Updating to Version 254..."
+    version254Update
+    HSHQ_VERSION=254
     updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
   fi
   if [ $HSHQ_VERSION -lt $HSHQ_LIB_SCRIPT_VERSION ]; then
@@ -24951,6 +24958,20 @@ function version252Update()
 
 function version253Update()
 {
+  updateCrowdSecExceptions
+}
+
+function version254Update()
+{
+  set +e
+  grep -q "buffers" $HSHQ_STACKS_DIR/authelia/config/configuration.yml > /dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    sed -i '/    enable_expvars: false/a\
+  buffers:\
+    read: 32768\
+    write: 32768' $HSHQ_STACKS_DIR/authelia/config/configuration.yml
+    docker container restart authelia > /dev/null 2>&1
+  fi
   updateCrowdSecExceptions
 }
 
@@ -30894,6 +30915,7 @@ EOFAU
   addPrimaryUserCalDiy "$addPUUID" "$addPUEmailAddress" "$addPUPassword" "${addPUFirstName} ${addPULastName}" false "$addPUUID" "$newuser_nextcloud_app_password"
   newuser_kimai_api_key=$(openssl rand -hex 32)
   addPrimaryUserKimai "$addPUUID" "$addPUEmailAddress" "$addPUFirstName" "$addPULastName" "$newuser_kimai_api_key"
+  addPrimaryUserChatwoot "$addPUFirstName $addPULastName" "$addPUEmailAddress" "$addPUPassword"
   if ! [ "$addPUIsLDAPAdmin" = "true" ]; then
     newuser_ragflow_api_key=$(addPrimaryUserRAGFlow "$addPUEmailAddress" "$addPUFirstName $addPULastName" "$addPUPassword")
   fi
@@ -32157,6 +32179,95 @@ SQL
   return 0
 }
 
+function addPrimaryUserChatwoot()
+{
+  newuser_chatwoot_api_key=""
+  set +e
+  docker ps | grep -q chatwoot-app > /dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    return
+  fi
+  local user_name="${1}"
+  local user_email="${2}"
+  local user_password="${3}"
+  local user_role="agent"
+  local account_id="1"
+  local name_b64 email_b64 password_b64 role_b64 account_b64
+  local ruby_script runner_output
+  name_b64="$(printf '%s' "$user_name" | base64 | tr -d '\n')"
+  email_b64="$(printf '%s' "$user_email" | base64 | tr -d '\n')"
+  password_b64="$(printf '%s' "$user_password" | base64 | tr -d '\n')"
+  role_b64="$(printf '%s' "$user_role" | base64 | tr -d '\n')"
+  account_b64="$(printf '%s' "$account_id" | base64 | tr -d '\n')"
+  ruby_script=$(cat <<RUBY
+  require 'base64'
+  name = Base64.strict_decode64('${name_b64}')
+  email = Base64.strict_decode64('${email_b64}')
+  password = Base64.strict_decode64('${password_b64}')
+  role = Base64.strict_decode64('${role_b64}')
+  account_id = Base64.strict_decode64('${account_b64}').to_i
+  email = email.strip.downcase
+  begin
+    account = Account.find(account_id)
+    Current.account = account
+    existing_user = User.find_by(email: email)
+    existing_member = existing_user&.account_users&.find_by(account_id: account.id)
+    if existing_member
+      token = existing_user.access_token || existing_user.create_access_token
+      puts "User already provisioned: account_id=#{account.id} user_id=#{existing_user.id} email=#{email} role=#{existing_member.role}"
+      puts "newuser_chatwoot_api_key=#{token.token}"
+      exit 0
+    end
+    inviter = account.account_users.find_by(role: AccountUser.roles['administrator'])&.user
+    user = nil
+    account.with_lock do
+      raise 'Account limit exceeded. Please purchase more licenses' unless account.usage_limits[:agents] > account.account_users.count
+      ActiveRecord::Base.transaction do
+        if existing_user
+          user = existing_user
+        else
+          user = User.new(
+            email: email,
+            name: name,
+            password: password,
+            password_confirmation: password
+          )
+          user.skip_confirmation!
+          user.skip_confirmation_notification!
+          user.save!
+        end
+        AccountUser.create!(
+          account: account,
+          user: user,
+          role: role,
+          inviter: inviter,
+          availability: :offline,
+          auto_offline: false
+        )
+      end
+    end
+    token = user.access_token || user.create_access_token
+    puts "User provisioned: account_id=#{account.id} user_id=#{user.id} email=#{email} role=#{role}"
+    puts "newuser_chatwoot_api_key=#{token.token}"
+  rescue StandardError => e
+    warn "ERROR: #{e.message}"
+    exit 1
+  end
+RUBY
+)
+  if ! runner_output="$(printf '%s' "$ruby_script" | docker exec -i chatwoot-app bundle exec rails runner - 2>&1)"; then
+    printf '%s\n' "$runner_output" >&2
+    printf 'Failed to provision user\n' >&2
+    return 1
+  fi
+  newuser_chatwoot_api_key="$(printf '%s\n' "$runner_output" | sed -n 's/^newuser_chatwoot_api_key=//p' | tail -n1)"
+  printf '%s\n' "$runner_output" | grep -v '^newuser_chatwoot_api_key=' || true
+  if [[ -z "$newuser_chatwoot_api_key" ]]; then
+    printf 'Failed to read user API key\n' >&2
+    return 1
+  fi
+}
+
 function addPrimaryGroupMCPServerOpenWebUI()
 {
   mcp_svc_name="$1"
@@ -32782,6 +32893,7 @@ function loadPinnedDockerImages()
   IMG_ARTCRAFT_MCP=ghcr.io/jw2122-kiwi/artcraft-mcp:73fca6cbdb0076c0b1adcb9e0131e6f0571314fa
   IMG_KIMAI_APP=mirror.gcr.io/kimai/kimai2:2.75.0
   IMG_KIMAI_MCP=ghcr.io/homeserverhq/kimai-mcp:v1.0
+  IMG_CHATWOOT_APP=mirror.gcr.io/chatwoot/chatwoot:v4.20.3-ce
 #ADD_NEW_IMAGES_HERE
 }
 
@@ -33167,6 +33279,8 @@ function getScriptStackVersion()
       echo "v1" ;;
     kimai)
       echo "v1" ;;
+    chatwoot)
+      echo "v1" ;;
 #ADD_NEW_SCRIPT_STACK_VERSION_HERE
   esac
 }
@@ -33526,6 +33640,7 @@ function pullDockerImages()
   buildOrPullImage $IMG_ARTCRAFT_MCP
   buildOrPullImage $IMG_KIMAI_APP
   buildOrPullImage $IMG_KIMAI_MCP
+  buildOrPullImage $IMG_CHATWOOT_APP
 #ADD_NEW_PULL_DOCKER_IMAGES_HERE
 }
 
@@ -35836,6 +35951,21 @@ KIMAI_REDIS_PASSWORD=
 KIMAI_APP_SECRET=
 KIMAI_ADMIN_API_KEY=
 # Kimai (Service Details) END
+
+# Chatwoot (Service Details) BEGIN
+CHATWOOT_INIT_ENV=true
+CHATWOOT_ADMIN_USERNAME=
+CHATWOOT_ADMIN_EMAIL_ADDRESS=
+CHATWOOT_ADMIN_PASSWORD=
+CHATWOOT_DATABASE_NAME=
+CHATWOOT_DATABASE_USER=
+CHATWOOT_DATABASE_USER_PASSWORD=
+CHATWOOT_DATABASE_READONLYUSER=
+CHATWOOT_DATABASE_READONLYUSER_PASSWORD=
+CHATWOOT_REDIS_PASSWORD=
+CHATWOOT_SECRET_KEY_BASE=
+CHATWOOT_ADMIN_API_KEY=
+# Chatwoot (Service Details) END
 
 # Service Details END
 EOFCF
@@ -41180,6 +41310,46 @@ function initServicesCredentials()
     KIMAI_ADMIN_API_KEY=$(openssl rand -hex 32)
     updateConfigVar KIMAI_ADMIN_API_KEY $KIMAI_ADMIN_API_KEY
   fi
+  if [ -z "$CHATWOOT_ADMIN_USERNAME" ]; then
+    CHATWOOT_ADMIN_USERNAME=$ADMIN_USERNAME_BASE"_chatwoot"
+    updateConfigVar CHATWOOT_ADMIN_USERNAME $CHATWOOT_ADMIN_USERNAME
+  fi
+  if [ -z "$CHATWOOT_ADMIN_EMAIL_ADDRESS" ]; then
+    CHATWOOT_ADMIN_EMAIL_ADDRESS=$CHATWOOT_ADMIN_USERNAME@$HOMESERVER_DOMAIN
+    updateConfigVar CHATWOOT_ADMIN_EMAIL_ADDRESS $CHATWOOT_ADMIN_EMAIL_ADDRESS
+  fi
+  if [ -z "$CHATWOOT_ADMIN_PASSWORD" ]; then
+    CHATWOOT_ADMIN_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar CHATWOOT_ADMIN_PASSWORD $CHATWOOT_ADMIN_PASSWORD
+  fi
+  if [ -z "$CHATWOOT_DATABASE_NAME" ]; then
+    CHATWOOT_DATABASE_NAME=chatwootdb
+    updateConfigVar CHATWOOT_DATABASE_NAME $CHATWOOT_DATABASE_NAME
+  fi
+  if [ -z "$CHATWOOT_DATABASE_USER" ]; then
+    CHATWOOT_DATABASE_USER=chatwoot-user
+    updateConfigVar CHATWOOT_DATABASE_USER $CHATWOOT_DATABASE_USER
+  fi
+  if [ -z "$CHATWOOT_DATABASE_USER_PASSWORD" ]; then
+    CHATWOOT_DATABASE_USER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar CHATWOOT_DATABASE_USER_PASSWORD $CHATWOOT_DATABASE_USER_PASSWORD
+  fi
+  if [ -z "$CHATWOOT_DATABASE_READONLYUSER" ]; then
+    CHATWOOT_DATABASE_READONLYUSER=chatwoot-readonly
+    updateConfigVar CHATWOOT_DATABASE_READONLYUSER $CHATWOOT_DATABASE_READONLYUSER
+  fi
+  if [ -z "$CHATWOOT_DATABASE_READONLYUSER_PASSWORD" ]; then
+    CHATWOOT_DATABASE_READONLYUSER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar CHATWOOT_DATABASE_READONLYUSER_PASSWORD $CHATWOOT_DATABASE_READONLYUSER_PASSWORD
+  fi
+  if [ -z "$CHATWOOT_REDIS_PASSWORD" ]; then
+    CHATWOOT_REDIS_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar CHATWOOT_REDIS_PASSWORD $CHATWOOT_REDIS_PASSWORD
+  fi
+  if [ -z "$CHATWOOT_SECRET_KEY_BASE" ]; then
+    CHATWOOT_SECRET_KEY_BASE=$(openssl rand -hex 64)
+    updateConfigVar CHATWOOT_SECRET_KEY_BASE $CHATWOOT_SECRET_KEY_BASE
+  fi
 #ADD_NEW_SVC_CREDENTIALS_HERE
   # RelayServer credentials
   if [ -z "$CLIENTDNS_USER1_ADMIN_USERNAME" ]; then
@@ -41333,12 +41503,6 @@ function checkCreateNonbackupDirByStack()
       ;;
     "ragflow")
       mkdir -p $HSHQ_NONBACKUP_DIR/ragflow/kvrocks
-      ;;
-    "caldiy")
-      mkdir -p $HSHQ_NONBACKUP_DIR/caldiy/redis
-      ;;
-    "kimai")
-      mkdir -p $HSHQ_NONBACKUP_DIR/kimai/redis
       ;;
 #ADD_NEW_NONBACKUP_DIRS_HERE
     *)
@@ -41654,6 +41818,7 @@ function initServiceVars()
   checkAddSvc "SVCD_BIBLECR_APP=biblecr,biblecr,other,user,BibleCR,biblecr,hshq"
   checkAddSvc "SVCD_ARTCRAFT_APP=artcraft,artcraft,primary,user,ArtCraft,artcraft,hshq"
   checkAddSvc "SVCD_KIMAI_APP=kimai,kimai,primary,user,Kimai,kimai,hshq"
+  checkAddSvc "SVCD_CHATWOOT_APP=chatwoot,chatwoot,primary,user,Chatwoot,chatwoot,hshq"
 #ADD_NEW_SVC_VARS_HERE
   set -e
 }
@@ -42038,6 +42203,8 @@ function installStackByName()
       installArtCraft $is_integrate ;;
     kimai)
       installKimai $is_integrate ;;
+    chatwoot)
+      installChatwoot $is_integrate ;;
 #ADD_NEW_INSTALL_STACK_HERE
   esac
   stack_install_retval=$?
@@ -42436,6 +42603,8 @@ function performUpdateStackByName()
       performUpdateArtCraft ;;
     kimai)
       performUpdateKimai ;;
+    chatwoot)
+      performUpdateChatwoot ;;
 #ADD_NEW_PERFORM_UPDATE_STACK_HERE
   esac
 }
@@ -42649,6 +42818,7 @@ function getAutheliaBlock()
   retval="${retval}        - $SUB_HALOSPEAK_API.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_ARTCRAFT_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_KIMAI_APP.$HOMESERVER_DOMAIN\n"
+  retval="${retval}        - $SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN\n"
 #ADD_NEW_AUTHELIA_PRIMARY_HERE
   retval="${retval}# Authelia ${LDAP_PRIMARY_USER_GROUP_NAME} END\n"
   retval="${retval}      policy: one_factor\n"
@@ -42911,6 +43081,7 @@ function emailVaultwardenCredentials()
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_SECRETSANTA_APP}-Admin" https://$SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $SECRETSANTA_ADMIN_USERNAME $SECRETSANTA_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_CALDIY_APP}-Admin" https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/auth/login $HOMESERVER_ABBREV $CALDIY_ADMIN_EMAIL_ADDRESS $CALDIY_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_KIMAI_APP}-Admin" https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN/en/login $HOMESERVER_ABBREV $KIMAI_ADMIN_USERNAME $KIMAI_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_CHATWOOT_APP}-Admin" https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $CHATWOOT_ADMIN_USERNAME $CHATWOOT_ADMIN_PASSWORD)"\n"
 #ADD_NEW_VW_CREDS_HERE
 
   # RelayServer
@@ -43140,6 +43311,7 @@ function emailFormattedCredentials()
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_SECRETSANTA_APP}-Admin" https://$SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $SECRETSANTA_ADMIN_USERNAME $SECRETSANTA_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_CALDIY_APP}-Admin" https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/auth/login $HOMESERVER_ABBREV $CALDIY_ADMIN_EMAIL_ADDRESS $CALDIY_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_KIMAI_APP}-Admin" https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN/en/login $HOMESERVER_ABBREV $KIMAI_ADMIN_USERNAME $KIMAI_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_CHATWOOT_APP}-Admin" https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $CHATWOOT_ADMIN_USERNAME $CHATWOOT_ADMIN_PASSWORD)"\n"
 #ADD_NEW_FMT_CREDS_HERE
 
   # RelayServer
@@ -43904,6 +44076,9 @@ function getHeimdallOrderFromSub()
     "$SUB_KIMAI_APP")
       order_num=216
       ;;
+    "$SUB_CHATWOOT_APP")
+      order_num=217
+      ;;
 #ADD_NEW_HEIMDALL_ORDER_HERE
     "$SUB_ADGUARD.$INT_DOMAIN_PREFIX")
       order_num=900
@@ -43954,18 +44129,18 @@ function initServiceDefaults()
 {
 #INIT_SERVICE_DEFAULTS_BEGIN
   HSHQ_REQUIRED_STACKS=adguard,authelia,duplicati,heimdall,mailu,openldap,portainer,syncthing,ofelia,uptimekuma
-  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,caldiy,biblecr,artcraft,kimai
+  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,caldiy,biblecr,artcraft,kimai,chatwoot
   DS_MEM_LOW=minimal
-  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
-  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
-  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
-  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
-  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
-  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
-  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
-  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
-  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
-  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai
+  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot
+  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot
+  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot
+  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot
+  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot
+  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot
+  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot
+  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot
+  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot
+  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot
 #INIT_SERVICE_DEFAULTS_END
   if [ "$IS_HSHQ_DEV_TEST" = "true" ]; then
     HSHQ_OPTIONAL_STACKS=${HSHQ_OPTIONAL_STACKS},surfsense,ente,comfyui,perplexica,morphic,skyvern,openrag,openskills,sillytavern,suitecrm,secretsanta
@@ -45852,6 +46027,15 @@ function getScriptImageByContainerName()
     "kimai-redis")
       container_image=mirror.gcr.io/valkey/valkey:alpine3.23
       ;;
+    "chatwoot-db")
+      container_image=mirror.gcr.io/pgvector/pgvector:pg17
+      ;;
+    "chatwoot-app")
+      container_image=$IMG_CHATWOOT_APP
+      ;;
+    "chatwoot-redis")
+      container_image=mirror.gcr.io/valkey/valkey:alpine3.23
+      ;;
 #ADD_NEW_SCRIPT_IMG_BY_NAME_HERE
     *)
       ;;
@@ -46095,6 +46279,7 @@ function checkAddAllNewSvcs()
   checkAddServiceToConfig "BibleCR" "BIBLECR_INIT_ENV=false,BIBLECR_API_KEY=" $CONFIG_FILE false
   checkAddServiceToConfig "ArtCraft" "ARTCRAFT_INIT_ENV=false" $CONFIG_FILE false
   checkAddServiceToConfig "Kimai" "KIMAI_INIT_ENV=false,KIMAI_ADMIN_USERNAME=,KIMAI_ADMIN_EMAIL_ADDRESS=,KIMAI_ADMIN_PASSWORD=,KIMAI_DATABASE_NAME=,KIMAI_DATABASE_ROOT_PASSWORD=,KIMAI_DATABASE_USER=,KIMAI_DATABASE_USER_PASSWORD=,KIMAI_DATABASE_READONLYUSER=,KIMAI_DATABASE_READONLYUSER_PASSWORD=,KIMAI_REDIS_PASSWORD=,KIMAI_APP_SECRET=,KIMAI_ADMIN_API_KEY=" $CONFIG_FILE false
+  checkAddServiceToConfig "Chatwoot" "CHATWOOT_INIT_ENV=false,CHATWOOT_ADMIN_USERNAME=,CHATWOOT_ADMIN_EMAIL_ADDRESS=,CHATWOOT_ADMIN_PASSWORD=,CHATWOOT_DATABASE_NAME=,CHATWOOT_DATABASE_USER=,CHATWOOT_DATABASE_USER_PASSWORD=,CHATWOOT_DATABASE_READONLYUSER=,CHATWOOT_DATABASE_READONLYUSER_PASSWORD=,CHATWOOT_REDIS_PASSWORD=,CHATWOOT_SECRET_KEY_BASE=,CHATWOOT_ADMIN_API_KEY=" $CONFIG_FILE false
 #ADD_NEW_ADD_SVC_CONFIG_HERE
   checkAddVarsToServiceConfig "Mailu" "MAILU_API_TOKEN=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "PhotoPrism" "PHOTOPRISM_INIT_ENV=false" $CONFIG_FILE false
@@ -106877,6 +107062,7 @@ function outputDBsList()
 "SecretSanta" postgres secretsanta-db $SECRETSANTA_DATABASE_NAME $SECRETSANTA_DATABASE_READONLYUSER $SECRETSANTA_DATABASE_READONLYUSER_PASSWORD
 "CalDiy" postgres caldiy-db $CALDIY_DATABASE_NAME $CALDIY_DATABASE_READONLYUSER $CALDIY_DATABASE_READONLYUSER_PASSWORD
 "Kimai" mysql kimai-db $KIMAI_DATABASE_NAME $KIMAI_DATABASE_READONLYUSER $KIMAI_DATABASE_READONLYUSER_PASSWORD
+"Chatwoot" postgres chatwoot-db $CHATWOOT_DATABASE_NAME $CHATWOOT_DATABASE_READONLYUSER $CHATWOOT_DATABASE_READONLYUSER_PASSWORD
 #ADD_NEW_AISTACK_DB_IMPORT_HERE
 EOFAS
 }
@@ -124014,6 +124200,9 @@ EOFMT
 function updateCrowdSecExceptions()
 {
   set +e
+  if [ "$is_crowdsec_config_updated" = "true" ]; then
+    return
+  fi
   docker ps | grep -q crowdsec-app > /dev/null 2>&1
   if [ $? -ne 0 ]; then
     return
@@ -124021,6 +124210,7 @@ function updateCrowdSecExceptions()
   outputExceptionsCrowdSec
   startStopStack crowdsec stop
   startStopStack crowdsec start
+  is_crowdsec_config_updated=true
 }
 
 function performUpdateCrowdSec()
@@ -126137,7 +126327,7 @@ function installKimai()
   addUserMailu alias $KIMAI_ADMIN_USERNAME $HOMESERVER_DOMAIN $EMAIL_ADMIN_EMAIL_ADDRESS
   KIMAI_ADMIN_PASSWORD_HASH=$(htpasswd -bnBC 10 "" $KIMAI_ADMIN_PASSWORD | tr -d ':\n')
   outputConfigKimai
-  installStack kimai kimai-app "" $HOME/kimai.env
+  installStack kimai kimai-app "Kimai is ready" $HOME/kimai.env 3
   retVal=$?
   if [ $retVal -ne 0 ]; then
     return $retVal
@@ -126413,6 +126603,395 @@ function performUpdateKimai()
       image_update_map[0]="mirror.gcr.io/mariadb:12.0.2-ubi10,mirror.gcr.io/mariadb:12.0.2-ubi10"
       image_update_map[1]="mirror.gcr.io/kimai/kimai2:2.75.0,mirror.gcr.io/kimai/kimai2:2.75.0"
       image_update_map[2]="ghcr.io/homeserverhq/kimai-mcp:v1.0,ghcr.io/homeserverhq/kimai-mcp:v1.0"
+    ;;
+    *)
+      is_upgrade_error=true
+      perform_update_report="ERROR ($perform_stack_name): Unknown version (v$perform_stack_ver)"
+      return
+    ;;
+  esac
+  upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
+  perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+# Chatwoot
+function installChatwoot()
+{
+  set +e
+  is_integrate_hshq=$1
+  checkDeleteStackAndDirectory chatwoot "Chatwoot"
+  cdRes=$?
+  if [ $cdRes -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName chatwoot-db)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName chatwoot-app)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName chatwoot-redis)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  set -e
+  mkdir $HSHQ_STACKS_DIR/chatwoot
+  mkdir $HSHQ_STACKS_DIR/chatwoot/config
+  mkdir $HSHQ_STACKS_DIR/chatwoot/data
+  mkdir $HSHQ_STACKS_DIR/chatwoot/db
+  mkdir $HSHQ_STACKS_DIR/chatwoot/dbexport
+  chmod 777 $HSHQ_STACKS_DIR/chatwoot/dbexport
+  initServicesCredentials
+  set +e
+  addUserMailu alias $CHATWOOT_ADMIN_USERNAME $HOMESERVER_DOMAIN $EMAIL_ADMIN_EMAIL_ADDRESS
+  CHATWOOT_ADMIN_PASSWORD_HASH=$(htpasswd -bnBC 10 "" $CHATWOOT_ADMIN_PASSWORD | tr -d ':\n')
+  outputConfigChatwoot
+  installStack chatwoot chatwoot-app "Listening on" $HOME/chatwoot.env 3
+  retVal=$?
+  if [ $retVal -ne 0 ]; then
+    return $retVal
+  fi
+  if ! [ "$CHATWOOT_INIT_ENV" = "true" ]; then
+    sendEmail -s "$FMLNAME_CHATWOOT_APP Admin Login Info" -b "$FMLNAME_CHATWOOT_APP Admin Username: $CHATWOOT_ADMIN_USERNAME\n$FMLNAME_CHATWOOT_APP Admin Email: $CHATWOOT_ADMIN_EMAIL_ADDRESS\n$FMLNAME_CHATWOOT_APP Admin Password: $CHATWOOT_ADMIN_PASSWORD\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
+    CHATWOOT_INIT_ENV=true
+    updateConfigVar CHATWOOT_INIT_ENV $CHATWOOT_INIT_ENV
+  fi
+  sleep 3
+  bootstrapAdminChatwoot
+  addReadOnlyUserToDatabase Chatwoot postgres chatwoot-db $CHATWOOT_DATABASE_NAME $CHATWOOT_DATABASE_USER $CHATWOOT_DATABASE_USER_PASSWORD $HSHQ_STACKS_DIR/chatwoot/dbexport $CHATWOOT_DATABASE_READONLYUSER $CHATWOOT_DATABASE_READONLYUSER_PASSWORD
+  if [ -z "$FMLNAME_CHATWOOT_APP" ]; then
+    set +e
+    echo "ERROR: Formal name is empty, returning..."
+    return 1
+  fi
+  set -e
+  inner_block=""
+  inner_block=$inner_block">>https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN {\n"
+  inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_SAFEHEADER\n"
+  inner_block=$inner_block">>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>reverse_proxy http://chatwoot-app:3000 {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>respond 404\n"
+  inner_block=$inner_block">>}"
+  updateCaddyBlocks $SUB_CHATWOOT_APP $MANAGETLS_CHATWOOT_APP "$is_integrate_hshq" $NETDEFAULT_CHATWOOT_APP "$inner_block"
+  insertSubAuthelia $SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN bypass
+  if ! [ "$is_integrate_hshq" = "false" ]; then
+    insertEnableSvcAll chatwoot "$FMLNAME_CHATWOOT_APP" $USERTYPE_CHATWOOT_APP "https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN" "chatwoot.png" "$(getHeimdallOrderFromSub $SUB_CHATWOOT_APP $USERTYPE_CHATWOOT_APP)"
+    restartAllCaddyContainers
+    checkAddDBConnection true chatwoot "$FMLNAME_CHATWOOT_APP" postgres chatwoot-db $CHATWOOT_DATABASE_NAME $CHATWOOT_DATABASE_USER $CHATWOOT_DATABASE_USER_PASSWORD
+  fi
+}
+
+function outputConfigChatwoot()
+{
+  cat <<EOFMT > $HOME/chatwoot-compose.yml
+$STACK_VERSION_PREFIX chatwoot $(getScriptStackVersion chatwoot)
+
+services:
+  chatwoot-db:
+    image: $(getScriptImageByContainerName chatwoot-db)
+    container_name: chatwoot-db
+    hostname: chatwoot-db
+    user: "\${PORTAINER_UID}:\${PORTAINER_GID}"
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 256mb
+    networks:
+      - int-chatwoot-net
+      - dock-dbs-net
+    volumes:
+      - \${PORTAINER_HSHQ_STACKS_DIR}/chatwoot/db:/var/lib/postgresql/data
+      - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/chatwoot/dbexport:/dbexport
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.chatwoot-hourly-db.schedule=@every 1h"
+      - "ofelia.job-exec.chatwoot-hourly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.chatwoot-hourly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.chatwoot-hourly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.chatwoot-hourly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.chatwoot-hourly-db.email-from=Chatwoot Hourly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.chatwoot-hourly-db.mail-only-on-error=true"
+      - "ofelia.job-exec.chatwoot-monthly-db.schedule=0 0 8 1 * *"
+      - "ofelia.job-exec.chatwoot-monthly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.chatwoot-monthly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.chatwoot-monthly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.chatwoot-monthly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.chatwoot-monthly-db.email-from=Chatwoot Monthly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.chatwoot-monthly-db.mail-only-on-error=false"
+
+  chatwoot-app:
+    image: $(getScriptImageByContainerName chatwoot-app)
+    container_name: chatwoot-app
+    hostname: chatwoot-app
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    entrypoint: docker/entrypoints/rails.sh
+    command: ['bundle', 'exec', 'rails', 's', '-p', '3000', '-b', '0.0.0.0']
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - chatwoot-db
+      - chatwoot-redis
+    networks:
+      - int-chatwoot-net
+      - dock-ext-net
+      - dock-internalmail-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-chatwoot-data:/app/storage
+
+  chatwoot-sidekiq:
+    image: $(getScriptImageByContainerName chatwoot-app)
+    container_name: chatwoot-sidekiq
+    hostname: chatwoot-sidekiq
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    command: ['bundle', 'exec', 'sidekiq', '-C', 'config/sidekiq.yml']
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - chatwoot-db
+      - chatwoot-redis
+    networks:
+      - int-chatwoot-net
+      - dock-ext-net
+      - dock-internalmail-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-chatwoot-data:/app/storage
+
+  chatwoot-redis:
+    image: $(getScriptImageByContainerName chatwoot-redis)
+    container_name: chatwoot-redis
+    hostname: chatwoot-redis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: redis-server
+      --requirepass $CHATWOOT_REDIS_PASSWORD
+    networks:
+      - dock-dbs-net
+      - int-chatwoot-net
+
+volumes:
+  v-chatwoot-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/chatwoot/data
+
+networks:
+  dock-internalmail-net:
+    name: dock-internalmail
+    external: true
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-dbs-net:
+    name: dock-dbs
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-chatwoot-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+
+EOFMT
+  cat <<EOFMT > $HOME/chatwoot.env
+TZ=\${PORTAINER_TZ}
+POSTGRES_DB=$CHATWOOT_DATABASE_NAME
+POSTGRES_USER=$CHATWOOT_DATABASE_USER
+POSTGRES_PASSWORD=$CHATWOOT_DATABASE_USER_PASSWORD
+POSTGRES_HOST=chatwoot-db
+POSTGRES_DATABASE=$CHATWOOT_DATABASE_NAME
+POSTGRES_USERNAME=$CHATWOOT_DATABASE_USER
+SECRET_KEY_BASE=$CHATWOOT_SECRET_KEY_BASE
+FRONTEND_URL=https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN
+DEFAULT_LOCALE=en
+FORCE_SSL=false
+ENABLE_ACCOUNT_SIGNUP=false
+REDIS_URL=redis://:$CHATWOOT_REDIS_PASSWORD@chatwoot-redis:6379
+RAILS_ENV=production
+NODE_ENV=production
+NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
+MAILER_SENDER_EMAIL=Chatwoot $(getAdminEmailName) <$CHATWOOT_ADMIN_EMAIL_ADDRESS>
+SMTP_DOMAIN=$HOMESERVER_DOMAIN
+SMTP_ADDRESS=$SMTP_HOSTNAME
+SMTP_PORT=$SMTP_HOSTPORT
+SMTP_ENABLE_STARTTLS_AUTO=true
+SMTP_OPENSSL_VERIFY_MODE=peer
+MAILER_INBOUND_EMAIL_DOMAIN=$HOMESERVER_DOMAIN
+ACTIVE_STORAGE_SERVICE=local
+VIPS_BLOCK_UNTRUSTED=1
+RAILS_LOG_TO_STDOUT=true
+LOG_LEVEL=info
+LOG_SIZE=500
+ENABLE_PUSH_RELAY_SERVER=true
+INSTALLATION_ENV=docker
+EOFMT
+}
+
+function bootstrapAdminChatwoot()
+{
+  CHATWOOT_ADMIN_API_KEY=""
+  local admin_name="$(getAdminEmailName)"
+  local company_name="$HOMESERVER_NAME"
+  local admin_email="$CHATWOOT_ADMIN_EMAIL_ADDRESS"
+  local admin_password="$CHATWOOT_ADMIN_PASSWORD"
+  local subscribe_to_updates="false"
+  local website="https://www.$HOMESERVER_DOMAIN"
+  local timezone="$TZ"
+  local name_b64 company_b64 email_b64 password_b64 subscribe_b64 website_b64 timezone_b64
+  local ruby_script runner_output
+  if [[ -z "$admin_name" || -z "$company_name" || -z "$admin_email" || -z "$admin_password" || -z "$website" ]]; then
+    printf 'Usage: bootstrapAdminChatwoot\n' >&2
+    return 1
+  fi
+  if [[ "$subscribe_to_updates" != "true" && "$subscribe_to_updates" != "false" ]]; then
+    printf 'subscribe must be true or false\n' >&2
+    return 1
+  fi
+  docker exec -i chatwoot-app bundle exec rails db:chatwoot_prepare > /dev/null 2>&1
+  local attempts="60"
+  local delay="2"
+  local attempt
+  local is_chatwoot_ready=false
+  for ((attempt = 1; attempt <= attempts; attempt++)); do
+    if docker exec chatwoot-app bundle exec rails runner 'exit((ActiveRecord::Base.connection.active? && Redis::Alfred.with { |conn| conn.ping == "PONG" }) ? 0 : 1)' >/dev/null 2>&1; then
+      is_chatwoot_ready=true
+      break
+    fi
+    sleep "$delay"
+  done
+  if ! [ "$is_chatwoot_ready" = "true" ]; then
+    printf 'Chatwoot is not ready\n' >&2
+    return 1
+  fi
+  echo "Provisioning chatwoot, please wait..."
+  name_b64="$(printf '%s' "$admin_name" | base64 | tr -d '\n')"
+  company_b64="$(printf '%s' "$company_name" | base64 | tr -d '\n')"
+  email_b64="$(printf '%s' "$admin_email" | base64 | tr -d '\n')"
+  password_b64="$(printf '%s' "$admin_password" | base64 | tr -d '\n')"
+  subscribe_b64="$(printf '%s' "$subscribe_to_updates" | base64 | tr -d '\n')"
+  website_b64="$(printf '%s' "$website" | base64 | tr -d '\n')"
+  timezone_b64="$(printf '%s' "$timezone" | base64 | tr -d '\n')"
+  ruby_script=$(cat <<RUBY
+  require 'base64'
+  name = Base64.strict_decode64('${name_b64}')
+  company = Base64.strict_decode64('${company_b64}')
+  email = Base64.strict_decode64('${email_b64}')
+  password = Base64.strict_decode64('${password_b64}')
+  subscribe = Base64.strict_decode64('${subscribe_b64}') == 'true'
+  website = Base64.strict_decode64('${website_b64}')
+  timezone = Base64.strict_decode64('${timezone_b64}')
+  email = email.strip.downcase
+  website = website.strip
+  website = 'https://' + website unless website.start_with?('http://', 'https://')
+  begin
+    existing_user = User.find_by(email: email)
+    if Account.exists? || User.exists?
+      account = existing_user&.account_users&.first&.account
+      valid_rerun = Account.count == 1 && User.count == 1 && !existing_user.nil? &&
+                    existing_user.type == 'SuperAdmin' && existing_user.confirmed? &&
+                    existing_user.account_users.count == 1 &&
+                    existing_user.account_users.first.administrator? &&
+                    account.custom_attributes['onboarding_step'].nil?
+      raise 'Chatwoot already contains accounts or users' unless valid_rerun
+      Redis::Alfred.delete(Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
+      token = existing_user.access_token || existing_user.create_access_token
+      puts "Admin already provisioned: account_id=#{account.id} user_id=#{existing_user.id} email=#{email}"
+      puts "CHATWOOT_ADMIN_API_KEY=#{token.token}"
+      exit 0
+    end
+    account = nil
+    user = nil
+    ActiveRecord::Base.transaction do
+      account = Account.create!(
+        name: company,
+        locale: 'en',
+        custom_attributes: {
+          'website' => website,
+          'industry' => 'Other',
+          'company_size' => '1-10',
+          'timezone' => timezone,
+          'referral_source' => 'other',
+          'user_role' => 'other'
+        }
+      )
+      Current.account = account
+      user = User.new(
+        email: email,
+        name: name,
+        password: password,
+        password_confirmation: password,
+        type: 'SuperAdmin'
+      )
+      user.skip_confirmation!
+      user.skip_confirmation_notification!
+      user.save!
+      AccountUser.create!(account: account, user: user, role: :administrator)
+    end
+    Redis::Alfred.delete(Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
+    ChatwootHub.register_instance(company, name, email) if subscribe
+    token = user.access_token || user.create_access_token
+    puts "Admin provisioned: account_id=#{account.id} user_id=#{user.id} email=#{email}"
+    puts "CHATWOOT_ADMIN_API_KEY=#{token.token}"
+  rescue StandardError => e
+    warn "ERROR: #{e.message}"
+    exit 1
+  end
+RUBY
+)
+  if ! runner_output="$(printf '%s' "$ruby_script" | docker exec -i chatwoot-app bundle exec rails runner - 2>&1)"; then
+    printf '%s\n' "$runner_output" >&2
+    printf 'Failed to bootstrap admin\n' >&2
+    return 1
+  fi
+  CHATWOOT_ADMIN_API_KEY="$(printf '%s\n' "$runner_output" | sed -n 's/^CHATWOOT_ADMIN_API_KEY=//p' | tail -n1)"
+  printf '%s\n' "$runner_output" | grep -v '^CHATWOOT_ADMIN_API_KEY=' || true
+  if [[ -z "$CHATWOOT_ADMIN_API_KEY" ]]; then
+    printf 'Failed to read admin API key\n' >&2
+    return 1
+  fi
+  updateConfigVar CHATWOOT_ADMIN_API_KEY "$CHATWOOT_ADMIN_API_KEY"
+}
+
+function performUpdateChatwoot()
+{
+  perform_stack_name=chatwoot
+  prepPerformUpdate
+  if [ $? -ne 0 ]; then return 1; fi
+  # The current version is included as a placeholder for when the next version arrives.
+  case "$perform_stack_ver" in
+    1)
+      newVer=v1
+      curImageList=mirror.gcr.io/pgvector/pgvector:pg17,mirror.gcr.io/chatwoot/chatwoot:v4.20.3-ce,mirror.gcr.io/valkey/valkey:alpine3.23
+      image_update_map[0]="mirror.gcr.io/pgvector/pgvector:pg17,mirror.gcr.io/pgvector/pgvector:pg17"
+      image_update_map[1]="mirror.gcr.io/chatwoot/chatwoot:v4.20.3-ce,mirror.gcr.io/chatwoot/chatwoot:v4.20.3-ce"
+      image_update_map[2]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
     ;;
     *)
       is_upgrade_error=true
@@ -135624,7 +136203,7 @@ EOFMT
 TZ=\${PORTAINER_TZ}
 LOGIN=$DBGATE_ADMIN_USERNAME
 PASSWORD=$DBGATE_ADMIN_PASSWORD
-CONNECTIONS=ActivePieces,Adminer,Automatisch,Budibase,Calcom,Discourse,Dolibarr,EasyAppointments,EspoCRM,Firefly,FrappeHR,FreshRSS,Ghost,Gitea,Gitlab,Guacamole,HomeAssistant,Huginn,Immich,Invidious,InvoiceNinja,InvoiceShelf,Kanboard,Keila,KillBill,KillBillAPI,Langfuse,Linkwarden,Mastodon,Matomo,Matrix,Mealie,MeshCentral,Metabase,MindsDB,MintHCM,n8n,Nextcloud,Odoo,Ombi,OpenProject,Paperless,Pastefy,PeerTube,Penpot,PhotoPrism,Piped,Pixelfed,Rallly,Revolt,Shlink,SpeedtestTrackerLocal,SpeedtestTrackerVPN,StandardNotes,Twenty,Vaultwarden,Wallabag,Wekan,Wikijs,WordPress,Yamtrack,Zammad,Zulip,Taiga,OpenSign,DocuSeal,ControlR,Akaunting,Axelor,Langflow,Firecrawl,LibreChat,OpenWebUI,Khoj,LobeChat,RAGFlow,Dify,MindsDB,WaterCrawl,Flowise,NocoDB,Ente,Morphic,DocsGPT,Memos,Speakr,Monica,AFFiNE,Joplin,Superset,LiteLLM,Langfuse,Skyvern,Wger,WorkoutCool,SuiteCRM,HedgeDoc,BasicMemory,Cognee,LightRAG,mdCollab,SecretSanta,CalDiy,Kimai
+CONNECTIONS=ActivePieces,Adminer,Automatisch,Budibase,Calcom,Discourse,Dolibarr,EasyAppointments,EspoCRM,Firefly,FrappeHR,FreshRSS,Ghost,Gitea,Gitlab,Guacamole,HomeAssistant,Huginn,Immich,Invidious,InvoiceNinja,InvoiceShelf,Kanboard,Keila,KillBill,KillBillAPI,Langfuse,Linkwarden,Mastodon,Matomo,Matrix,Mealie,MeshCentral,Metabase,MindsDB,MintHCM,n8n,Nextcloud,Odoo,Ombi,OpenProject,Paperless,Pastefy,PeerTube,Penpot,PhotoPrism,Piped,Pixelfed,Rallly,Revolt,Shlink,SpeedtestTrackerLocal,SpeedtestTrackerVPN,StandardNotes,Twenty,Vaultwarden,Wallabag,Wekan,Wikijs,WordPress,Yamtrack,Zammad,Zulip,Taiga,OpenSign,DocuSeal,ControlR,Akaunting,Axelor,Langflow,Firecrawl,LibreChat,OpenWebUI,Khoj,LobeChat,RAGFlow,Dify,MindsDB,WaterCrawl,Flowise,NocoDB,Ente,Morphic,DocsGPT,Memos,Speakr,Monica,AFFiNE,Joplin,Superset,LiteLLM,Langfuse,Skyvern,Wger,WorkoutCool,SuiteCRM,HedgeDoc,BasicMemory,Cognee,LightRAG,mdCollab,SecretSanta,CalDiy,Kimai,Chatwoot
 LABEL_ActivePieces=ActivePieces
 ENGINE_ActivePieces=postgres@dbgate-plugin-postgres
 SERVER_ActivePieces=activepieces-db
@@ -136339,6 +136918,13 @@ DATABASE_Kimai=KIMAI_DATABASE_NAME
 USER_Kimai=KIMAI_DATABASE_USER
 PASSWORD_Kimai=KIMAI_DATABASE_USER_PASSWORD
 PORT_Kimai=3306
+LABEL_Chatwoot=Chatwoot
+ENGINE_Chatwoot=postgres@dbgate-plugin-postgres
+SERVER_Chatwoot=chatwoot-db
+DATABASE_Chatwoot=CHATWOOT_DATABASE_NAME
+USER_Chatwoot=CHATWOOT_DATABASE_USER
+PASSWORD_Chatwoot=CHATWOOT_DATABASE_USER_PASSWORD
+PORT_Chatwoot=5432
 EOFMT
 #DBGATE_OUTPUT_CONFIG_ENV_END
 }
@@ -137278,6 +137864,14 @@ SQLPAD_CONNECTIONS__kimai__username=$KIMAI_DATABASE_USER
 SQLPAD_CONNECTIONS__kimai__password=$KIMAI_DATABASE_USER_PASSWORD
 SQLPAD_CONNECTIONS__kimai__multiStatementTransactionEnabled='false'
 SQLPAD_CONNECTIONS__kimai__idleTimeoutSeconds=900
+SQLPAD_CONNECTIONS__chatwoot__name=Chatwoot
+SQLPAD_CONNECTIONS__chatwoot__driver=postgres
+SQLPAD_CONNECTIONS__chatwoot__host=chatwoot-db
+SQLPAD_CONNECTIONS__chatwoot__database=$CHATWOOT_DATABASE_NAME
+SQLPAD_CONNECTIONS__chatwoot__username=$CHATWOOT_DATABASE_USER
+SQLPAD_CONNECTIONS__chatwoot__password=$CHATWOOT_DATABASE_USER_PASSWORD
+SQLPAD_CONNECTIONS__chatwoot__multiStatementTransactionEnabled='false'
+SQLPAD_CONNECTIONS__chatwoot__idleTimeoutSeconds=900
 EOFSP
 #SQLPAD_OUTPUT_CONFIG_ENV_END
 }
