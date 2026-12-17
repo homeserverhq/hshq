@@ -32673,9 +32673,11 @@ function loadPinnedDockerImages()
   IMG_PAPERLESS_MCP=ghcr.io/homeserverhq/paperless-mcp:v2
   IMG_PASTEFY=mirror.gcr.io/interaapps/pastefy:7.1.5
   IMG_PEERTUBE_APP=mirror.gcr.io/chocobozzz/peertube:v7.3.0-bookworm
-  IMG_PENPOT_BACKEND=mirror.gcr.io/penpotapp/backend:2.11.1
-  IMG_PENPOT_FRONTEND=mirror.gcr.io/penpotapp/frontend:2.11.1
-  IMG_PENPOT_EXPORTER=mirror.gcr.io/penpotapp/exporter:2.11.1
+  IMG_PENPOT_BACKEND=mirror.gcr.io/penpotapp/backend:2.20.0
+  IMG_PENPOT_FRONTEND=mirror.gcr.io/penpotapp/frontend:2.20.0
+  IMG_PENPOT_EXPORTER=mirror.gcr.io/penpotapp/exporter:2.20.0
+  IMG_PENPOT_ADMIN=mirror.gcr.io/penpotapp/admin-console:2.20.0
+  IMG_PENPOT_MCP=mirror.gcr.io/penpotapp/mcp:2.20.0
   IMG_PHOTOPRISM_APP=mirror.gcr.io/photoprism/photoprism:251130
   IMG_PIPED_FRONTEND=1337kavin/piped-frontend:latest
   IMG_PIPED_PROXY=1337kavin/piped-proxy:latest
@@ -32847,6 +32849,7 @@ function loadPinnedDockerImages()
   IMG_VOICEBOX_APP=hshq/voicebox:v1
   IMG_OPENCODE_APP=ghcr.io/homeserverhq/opencode-docker:v3.1.0
   IMG_OPENCODE_PLAYWRIGHT=mcr.microsoft.com/playwright/mcp:v0.0.70
+  IMG_OPENCODE_MCP=ghcr.io/homeserverhq/opencode-mcp:v1.0
   IMG_OPENSKILLS_APP=hshq/openskills:v1
   IMG_EMAILCLASSIFIERAI_APP=ghcr.io/homeserverhq/emailclassifierai:v6
   IMG_HERMES_APP=hshq/hermes-agent:v1
@@ -33024,7 +33027,7 @@ function getScriptStackVersion()
     grampsweb)
       echo "v4" ;;
     penpot)
-      echo "v4" ;;
+      echo "v5" ;;
     espocrm)
       echo "v4" ;;
     immich)
@@ -33238,7 +33241,7 @@ function getScriptStackVersion()
     voicebox)
       echo "v1" ;;
     opencode)
-      echo "v2" ;;
+      echo "v3" ;;
     openskills)
       echo "v1" ;;
     emailclassifierai)
@@ -33424,6 +33427,8 @@ function pullDockerImages()
   buildOrPullImage $IMG_PENPOT_BACKEND
   buildOrPullImage $IMG_PENPOT_FRONTEND
   buildOrPullImage $IMG_PENPOT_EXPORTER
+  buildOrPullImage $IMG_PENPOT_ADMIN
+  buildOrPullImage $IMG_PENPOT_MCP
   buildOrPullImage $IMG_ESPOCRM_APP
   buildOrPullImage $IMG_IMMICH_DB
   buildOrPullImage $IMG_IMMICH_APP
@@ -33599,6 +33604,7 @@ function pullDockerImages()
   buildOrPullImage $IMG_VOICEBOX_APP
   buildOrPullImage $IMG_OPENCODE_APP
   buildOrPullImage $IMG_OPENCODE_PLAYWRIGHT
+  buildOrPullImage $IMG_OPENCODE_MCP
   buildOrPullImage $IMG_OPENSKILLS_APP
   buildOrPullImage $IMG_EMAILCLASSIFIERAI_APP
   buildOrPullImage $IMG_HERMES_APP
@@ -44778,6 +44784,12 @@ function getScriptImageByContainerName()
     "penpot-exporter")
       container_image=$IMG_PENPOT_EXPORTER
       ;;
+    "penpot-admin")
+      container_image=$IMG_PENPOT_ADMIN
+      ;;
+    "penpot-mcp")
+      container_image=$IMG_PENPOT_MCP
+      ;;
     "espocrm-db")
       container_image=mirror.gcr.io/mariadb:10.7.3
       ;;
@@ -45851,6 +45863,9 @@ function getScriptImageByContainerName()
       ;;
     "opencode-playwright-mcp")
       container_image=$IMG_OPENCODE_PLAYWRIGHT
+      ;;
+    "opencode-mcp")
+      container_image=$IMG_OPENCODE_MCP
       ;;
     "openskills-app")
       container_image=$IMG_OPENSKILLS_APP
@@ -77046,6 +77061,14 @@ function installPenpot()
   if [ $? -ne 0 ]; then
     return 1
   fi
+  pullImage $(getScriptImageByContainerName penpot-admin)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  pullImage $(getScriptImageByContainerName penpot-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
   pullImage $IMG_TOMCAT
   if [ $? -ne 0 ]; then
     return 1
@@ -77071,6 +77094,7 @@ function installPenpot()
     return $retval
   fi
   sleep 3
+  addMCPServerLiteLLM "penpot" "pen" "http://penpot-frontend:8080/mcp/stream" http none ""
   addReadOnlyUserToDatabase Penpot postgres penpot-db $PENPOT_DATABASE_NAME $PENPOT_DATABASE_USER $PENPOT_DATABASE_USER_PASSWORD $HSHQ_STACKS_DIR/penpot/dbexport $PENPOT_DATABASE_READONLYUSER $PENPOT_DATABASE_READONLYUSER_PASSWORD
   if ! [ "$PENPOT_INIT_ENV" = "true" ]; then
     sendEmail -s "Penpot Login Info" -b "Penpot has been installed. It has been configured and integrated with LDAP. However, you must use the email address of the LDAP user rather than the username. The password is the LDAP user's password. Here are the credentials for the LDAP Admin user: \n\nEmail: $EMAIL_ADMIN_EMAIL_ADDRESS\nPassword: $LDAP_ADMIN_USER_PASSWORD\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
@@ -77153,6 +77177,7 @@ services:
     networks:
       - int-penpot-net
       - dock-ext-net
+      - dock-aipriv-net
     volumes:
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
@@ -77197,6 +77222,21 @@ services:
     environment:
       - PENPOT_PUBLIC_URI=http://penpot-frontend
 
+  penpot-admin:
+    image: $(getScriptImageByContainerName penpot-admin)
+    container_name: penpot-admin
+    hostname: penpot-admin
+    restart: unless-stopped
+    env_file: stack.env
+    depends_on:
+      - penpot-db
+    networks:
+      - int-penpot-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
   penpot-redis:
     image: $(getScriptImageByContainerName penpot-redis)
     container_name: penpot-redis
@@ -77209,6 +77249,19 @@ services:
       --appendonly no
     networks:
       - int-penpot-net
+
+  penpot-mcp:
+    image: $(getScriptImageByContainerName penpot-mcp)
+    container_name: penpot-mcp
+    hostname: penpot-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    networks:
+      - int-penpot-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
 
 volumes:
   v-penpot-db:
@@ -77240,17 +77293,20 @@ networks:
   dock-ext-net:
     name: dock-ext
     external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
   int-penpot-net:
     driver: bridge
     internal: true
     ipam:
       driver: default
 EOFPI
-
   cat <<EOFPI > $HOME/penpot.env
 TZ=\${PORTAINER_TZ}
-PENPOT_FLAGS=enable-webhooks enable-smtp enable-prepl-server enable-login-with-ldap enable-backend-api-doc disable-login-with-password disable-onboarding
+PENPOT_FLAGS=enable-webhooks enable-smtp enable-prepl-server enable-login-with-ldap enable-backend-api-doc disable-login-with-password disable-onboarding enable-mcp
 PENPOT_PUBLIC_URI=https://$SUB_PENPOT.$HOMESERVER_DOMAIN
+PENPOT_INTERNAL_URI=http://penpot-frontend:8080
 PENPOT_TELEMETRY_ENABLED=false
 PENPOT_SECRET_KEY=$PENPOT_SECRET_KEY
 PENPOT_SMTP_DEFAULT_FROM=Penpot $(getAdminEmailName) <$EMAIL_ADMIN_EMAIL_ADDRESS>
@@ -77280,8 +77336,10 @@ PENPOT_LDAP_ATTRS_USERNAME=uid
 PENPOT_LDAP_ATTRS_EMAIL=mail
 PENPOT_LDAP_ATTRS_FULLNAME=cn
 PENPOT_LDAP_ATTRS_PHOTO=jpegPhoto
+PENPOT_HTTP_SERVER_MAX_BODY_SIZE=367001600
+PENPOT_ADMIN_CONSOLE_URI=http://penpot-admin:3000
+PENPOT_MCP_BACKEND_URI=http://penpot-backend:6060
 EOFPI
-
 }
 
 function performUpdatePenpot()
@@ -77325,13 +77383,27 @@ function performUpdatePenpot()
       image_update_map[4]="mirror.gcr.io/redis:8.2.0-bookworm,mirror.gcr.io/redis:8.4.0-bookworm"
     ;;
     4)
-      newVer=v4
+      newVer=v5
       curImageList=mirror.gcr.io/postgres:15.0-bullseye,mirror.gcr.io/penpotapp/backend:2.11.1,mirror.gcr.io/penpotapp/frontend:2.11.1,mirror.gcr.io/penpotapp/exporter:2.11.1,mirror.gcr.io/redis:8.4.0-bookworm
       image_update_map[0]="mirror.gcr.io/postgres:15.0-bullseye,mirror.gcr.io/postgres:15.0-bullseye"
-      image_update_map[1]="mirror.gcr.io/penpotapp/backend:2.11.1,mirror.gcr.io/penpotapp/backend:2.11.1"
-      image_update_map[2]="mirror.gcr.io/penpotapp/frontend:2.11.1,mirror.gcr.io/penpotapp/frontend:2.11.1"
-      image_update_map[3]="mirror.gcr.io/penpotapp/exporter:2.11.1,mirror.gcr.io/penpotapp/exporter:2.11.1"
-      image_update_map[4]="mirror.gcr.io/redis:8.4.0-bookworm,mirror.gcr.io/redis:8.4.0-bookworm"
+      image_update_map[1]="mirror.gcr.io/penpotapp/backend:2.11.1,mirror.gcr.io/penpotapp/backend:2.20.0"
+      image_update_map[2]="mirror.gcr.io/penpotapp/frontend:2.11.1,mirror.gcr.io/penpotapp/frontend:2.20.0"
+      image_update_map[3]="mirror.gcr.io/penpotapp/exporter:2.11.1,mirror.gcr.io/penpotapp/exporter:2.20.0"
+      image_update_map[4]="mirror.gcr.io/redis:8.4.0-bookworm,mirror.gcr.io/valkey/valkey:alpine3.23"
+      upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing true mfPenpotV5Update
+      perform_update_report="${perform_update_report}$stack_upgrade_report"
+      return
+    ;;
+    5)
+      newVer=v5
+      curImageList=mirror.gcr.io/postgres:15.0-bullseye,mirror.gcr.io/penpotapp/backend:2.20.0,mirror.gcr.io/penpotapp/frontend:2.20.0,mirror.gcr.io/penpotapp/exporter:2.20.0,mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/penpotapp/admin-console:2.20.0,mirror.gcr.io/penpotapp/mcp:2.20.0
+      image_update_map[0]="mirror.gcr.io/postgres:15.0-bullseye,mirror.gcr.io/postgres:15.0-bullseye"
+      image_update_map[1]="mirror.gcr.io/penpotapp/backend:2.20.0,mirror.gcr.io/penpotapp/backend:2.20.0"
+      image_update_map[2]="mirror.gcr.io/penpotapp/frontend:2.20.0,mirror.gcr.io/penpotapp/frontend:2.20.0"
+      image_update_map[3]="mirror.gcr.io/penpotapp/exporter:2.20.0,mirror.gcr.io/penpotapp/exporter:2.20.0"
+      image_update_map[4]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
+      image_update_map[5]="mirror.gcr.io/penpotapp/admin-console:2.20.0,mirror.gcr.io/penpotapp/admin-console:2.20.0"
+      image_update_map[6]="mirror.gcr.io/penpotapp/mcp:2.20.0,mirror.gcr.io/penpotapp/mcp:2.20.0"
     ;;
     *)
       is_upgrade_error=true
@@ -77368,6 +77440,232 @@ function mfPenpotFixRedisCompose()
 {
   replaceRedisBlock penpot penpot-redis mirror.gcr.io/redis:8.2.0-bookworm true
   sudo rm -fr $HSHQ_NONBACKUP_DIR/penpot/redis/*
+}
+
+function mfPenpotV5Update()
+{
+  pullImage $(getScriptImageByContainerName penpot-admin)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  pullImage $(getScriptImageByContainerName penpot-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  cat <<EOFPI > $HOME/penpot-compose.yml
+$STACK_VERSION_PREFIX penpot v5
+
+services:
+  penpot-db:
+    image: mirror.gcr.io/postgres:15.0-bullseye
+    container_name: penpot-db
+    hostname: penpot-db
+    user: "\${PORTAINER_UID}:\${PORTAINER_GID}"
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 256mb
+    networks:
+      - int-penpot-net
+      - dock-dbs-net
+    volumes:
+      - \${PORTAINER_HSHQ_STACKS_DIR}/penpot/db:/var/lib/postgresql/data
+      - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/penpot/dbexport:/dbexport
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.penpot-hourly-db.schedule=@every 1h"
+      - "ofelia.job-exec.penpot-hourly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.penpot-hourly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.penpot-hourly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.penpot-hourly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.penpot-hourly-db.email-from=Penpot Hourly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.penpot-hourly-db.mail-only-on-error=true"
+      - "ofelia.job-exec.penpot-monthly-db.schedule=0 0 8 1 * *"
+      - "ofelia.job-exec.penpot-monthly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.penpot-monthly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.penpot-monthly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.penpot-monthly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.penpot-monthly-db.email-from=Penpot Monthly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.penpot-monthly-db.mail-only-on-error=false"
+
+  penpot-frontend:
+    image: mirror.gcr.io/penpotapp/frontend:2.20.0
+    container_name: penpot-frontend
+    hostname: penpot-frontend
+    restart: unless-stopped
+    env_file: stack.env
+    depends_on:
+      - penpot-backend
+      - penpot-exporter
+    networks:
+      - int-penpot-net
+      - dock-ext-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-penpot-assets:/opt/data/assets
+
+  penpot-backend:
+    image: mirror.gcr.io/penpotapp/backend:2.20.0
+    container_name: penpot-backend
+    hostname: penpot-backend
+    restart: unless-stopped
+    env_file: stack.env
+    depends_on:
+      - penpot-db
+      - penpot-redis
+    networks:
+      - int-penpot-net
+      - dock-ldap-net
+      - dock-internalmail-net
+      - dock-ext-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/penpot/ssl/cacerts:/opt/jdk/lib/security/cacerts:ro
+      - v-penpot-assets:/opt/data/assets
+
+  penpot-exporter:
+    image: mirror.gcr.io/penpotapp/exporter:2.20.0
+    container_name: penpot-exporter
+    hostname: penpot-exporter
+    restart: unless-stopped
+    env_file: stack.env
+    depends_on:
+      - penpot-db
+    networks:
+      - int-penpot-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+    environment:
+      - PENPOT_PUBLIC_URI=http://penpot-frontend
+
+  penpot-admin:
+    image: mirror.gcr.io/penpotapp/admin-console:2.20.0
+    container_name: penpot-admin
+    hostname: penpot-admin
+    restart: unless-stopped
+    env_file: stack.env
+    depends_on:
+      - penpot-db
+    networks:
+      - int-penpot-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  penpot-redis:
+    image: mirror.gcr.io/valkey/valkey:alpine3.23
+    container_name: penpot-redis
+    hostname: penpot-redis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: redis-server
+      --requirepass $PENPOT_REDIS_PASSWORD
+      --appendonly no
+    networks:
+      - int-penpot-net
+
+  penpot-mcp:
+    image: mirror.gcr.io/penpotapp/mcp:2.20.0
+    container_name: penpot-mcp
+    hostname: penpot-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    networks:
+      - int-penpot-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+volumes:
+  v-penpot-db:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/penpot/db
+  v-penpot-assets:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/penpot/assets
+
+networks:
+  dock-proxy-net:
+    name: dock-proxy
+    external: true
+  dock-dbs-net:
+    name: dock-dbs
+    external: true
+  dock-ldap-net:
+    name: dock-ldap
+    external: true
+  dock-internalmail-net:
+    name: dock-internalmail
+    external: true
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-penpot-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+EOFPI
+  cat <<EOFPI > $HOME/penpot.env
+TZ=\${PORTAINER_TZ}
+PENPOT_FLAGS=enable-webhooks enable-smtp enable-prepl-server enable-login-with-ldap enable-backend-api-doc disable-login-with-password disable-onboarding enable-mcp
+PENPOT_PUBLIC_URI=https://$SUB_PENPOT.$HOMESERVER_DOMAIN
+PENPOT_INTERNAL_URI=http://penpot-frontend:8080
+PENPOT_TELEMETRY_ENABLED=false
+PENPOT_SECRET_KEY=$PENPOT_SECRET_KEY
+PENPOT_SMTP_DEFAULT_FROM=Penpot $(getAdminEmailName) <$EMAIL_ADMIN_EMAIL_ADDRESS>
+PENPOT_SMTP_DEFAULT_REPLY_TO=$EMAIL_ADMIN_EMAIL_ADDRESS
+PENPOT_SMTP_HOST=$SMTP_HOSTNAME
+PENPOT_SMTP_PORT=$SMTP_HOSTPORT
+PENPOT_SMTP_TLS=true
+PENPOT_ASSETS_STORAGE_BACKEND=assets-fs
+PENPOT_STORAGE_ASSETS_FS_DIRECTORY=/opt/data/assets
+PENPOT_DATABASE_URI=postgresql://penpot-db/$PENPOT_DATABASE_NAME
+PENPOT_DATABASE_USERNAME=$PENPOT_DATABASE_USER
+PENPOT_DATABASE_PASSWORD=$PENPOT_DATABASE_USER_PASSWORD
+PENPOT_REDIS_URI=redis://:$PENPOT_REDIS_PASSWORD@penpot-redis:6379/0
+POSTGRES_DB=$PENPOT_DATABASE_NAME
+POSTGRES_USER=$PENPOT_DATABASE_USER
+POSTGRES_PASSWORD=$PENPOT_DATABASE_USER_PASSWORD
+POSTGRES_INITDB_ARGS=--data-checksums
+PENPOT_LDAP_HOST=ldapserver
+PENPOT_LDAP_PORT=389
+PENPOT_LDAP_SSL=false
+PENPOT_LDAP_STARTTLS=true
+PENPOT_LDAP_BASE_DN=ou=people,$LDAP_BASE_DN
+PENPOT_LDAP_BIND_DN=$LDAP_READONLY_USER_BIND_DN
+PENPOT_LDAP_BIND_PASSWORD=$LDAP_READONLY_USER_PASSWORD
+PENPOT_LDAP_USER_QUERY=(&(|(uid=:username)(mail=:username))(memberOf=cn=$LDAP_PRIMARY_USER_GROUP_NAME,ou=groups,$LDAP_BASE_DN))
+PENPOT_LDAP_ATTRS_USERNAME=uid
+PENPOT_LDAP_ATTRS_EMAIL=mail
+PENPOT_LDAP_ATTRS_FULLNAME=cn
+PENPOT_LDAP_ATTRS_PHOTO=jpegPhoto
+PENPOT_HTTP_SERVER_MAX_BODY_SIZE=367001600
+PENPOT_ADMIN_CONSOLE_URI=http://penpot-admin:3000
+PENPOT_MCP_BACKEND_URI=http://penpot-backend:6060
+EOFPI
+  addMCPServerLiteLLM "penpot" "pen" "http://penpot-frontend:8080/mcp/stream" http none ""
 }
 
 # EspoCRM
@@ -116959,7 +117257,7 @@ function addMCPServersToLiteLLM()
   return
 }
 
-function addMCPServerLiteLLM()
+function old_addMCPServerLiteLLM()
 {
   set +e
   docker ps | grep -q litellm-proxy
@@ -117064,6 +117362,224 @@ function addMCPServerLiteLLM()
     return
   fi
   echo
+}
+
+function addMCPServerLiteLLM()
+{
+  set +e
+  docker ps | grep -q litellm-proxy
+  if [ $? -ne 0 ]; then
+    return 0
+  fi
+  local mcp_name="$1"
+  local mcp_alias="$2"
+  local mcp_url="$3"
+  local mcp_type="$4"
+  local mcp_auth="$5"
+  local mcp_key="$6"
+  local nl=$'\n'
+  local out
+  local http_code
+  local http_body
+  local server_json
+  local server_id
+  local existing_info
+  local new_info
+  local payload
+  local key_info
+  local current_servers
+  local key_perms
+  local team_id
+  local updated_servers
+  local new_key_perms
+  local update_body
+  local team_obj
+  local team_servers
+  local team_perms
+  local new_team_perms
+  local new_team_servers
+  local team_update
+  local tools_json
+  local tool_count
+  # 1) Exact lookup by server_name/alias
+  out=$(curl -sS -X GET "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/v1/mcp/server" \
+    -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+    -w '\n%{http_code}')
+  http_code="${out##*$nl}"
+  http_body="${out%$nl*}"
+  if [ "$http_code" != "200" ]; then
+    echo "Could not list MCP servers (HTTP $http_code): $http_body"
+    return 1
+  fi
+  server_json=$(printf '%s' "$http_body" | jq -c \
+    --arg n "$mcp_name" \
+    --arg a "$mcp_alias" \
+    '[.[] | select(.server_name == $n or .alias == $a or .server_name == $a or .alias == $n)] | first // empty')
+
+  # 2) Create unrestricted, or repair an existing restricted registration
+  if [ -n "$server_json" ]; then
+    server_id=$(printf '%s' "$server_json" | jq -r '.server_id')
+    existing_info=$(printf '%s' "$server_json" | jq -c \
+      '(.mcp_info // {}) | if type == "string" then (fromjson? // {}) elif type == "object" then . else {} end')
+    new_info=$(printf '%s' "$existing_info" | jq -c '. + {tool_allowlist_enforced: false}')
+    payload=$(jq -cn \
+      --arg id "$server_id" \
+      --argjson info "$new_info" \
+      '{server_id: $id, allowed_tools: [], mcp_info: $info}')
+    out=$(curl -sS -X PUT "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/v1/mcp/server" \
+      -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+      -H "Content-Type: application/json" \
+      --data-binary "$payload" \
+      -w '\n%{http_code}')
+    http_code="${out##*$nl}"
+    http_body="${out%$nl*}"
+    if [ "$http_code" != "200" ] && [ "$http_code" != "202" ]; then
+      echo "Could not clear the tool allowlist on $mcp_name (HTTP $http_code): $http_body"
+      return 1
+    fi
+  else
+    if [ "$mcp_auth" = "none" ]; then
+      payload=$(jq -cn \
+        --arg n "$mcp_name" \
+        --arg a "$mcp_alias" \
+        --arg u "$mcp_url" \
+        --arg t "$mcp_type" \
+        --arg at "$mcp_auth" \
+        '{server_name: $n, alias: $a, url: $u, transport: $t, auth_type: $at,
+          allowed_tools: [], mcp_info: {tool_allowlist_enforced: false}}')
+    else
+      payload=$(jq -cn \
+        --arg n "$mcp_name" \
+        --arg a "$mcp_alias" \
+        --arg u "$mcp_url" \
+        --arg t "$mcp_type" \
+        --arg at "$mcp_auth" \
+        --arg k "$mcp_key" \
+        '{server_name: $n, alias: $a, url: $u, transport: $t, auth_type: $at,
+          allowed_tools: [], mcp_info: {tool_allowlist_enforced: false},
+          credentials: {auth_value: $k}}')
+    fi
+    out=$(curl -sS -X POST "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/v1/mcp/server" \
+      -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+      -H "Content-Type: application/json" \
+      --data-binary "$payload" \
+      -w '\n%{http_code}')
+    http_code="${out##*$nl}"
+    http_body="${out%$nl*}"
+    if [ "$http_code" != "200" ] && [ "$http_code" != "201" ]; then
+      echo "Could not add $mcp_name (HTTP $http_code): $http_body"
+      return 1
+    fi
+    server_id=$(printf '%s' "$http_body" | jq -r '.server_id // empty')
+    if [ -z "$server_id" ]; then
+      out=$(curl -sS -X GET "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/v1/mcp/server" \
+        -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+        -w '\n%{http_code}')
+      http_code="${out##*$nl}"
+      http_body="${out%$nl*}"
+      server_id=$(printf '%s' "$http_body" | jq -r \
+        --arg n "$mcp_name" \
+        --arg a "$mcp_alias" \
+        '.[] | select(.server_name == $n or .alias == $a) | .server_id' | head -n1)
+    fi
+  fi
+  if [ -z "$server_id" ]; then
+    echo "Could not determine server_id for $mcp_name"
+    return 1
+  fi
+  # 3) Read key (servers, tool permissions, team)
+  out=$(curl -sS -G "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/key/info" \
+    --data-urlencode "key=$LITELLM_AUTH_KEY" \
+    -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+    -w '\n%{http_code}')
+  http_code="${out##*$nl}"
+  http_body="${out%$nl*}"
+  if [ "$http_code" != "200" ]; then
+    echo "Could not read key info (HTTP $http_code): $http_body"
+    return 1
+  fi
+  key_info=$(printf '%s' "$http_body" | jq -c '.info // .')
+  current_servers=$(printf '%s' "$key_info" | jq -c \
+    '(.object_permission.mcp_servers // []) | if type == "array" then . else [] end')
+  key_perms=$(printf '%s' "$key_info" | jq -Sc \
+    '(.object_permission.mcp_tool_permissions // {})
+     | if type == "string" then (fromjson? // {}) elif type == "object" then . else {} end')
+  team_id=$(printf '%s' "$key_info" | jq -r '.team_id // empty')
+  # 4) Team: must allow the server, and team tool perms for it become ["*"]
+  if [ -n "$team_id" ]; then
+    out=$(curl -sS -G "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/team/info" \
+      --data-urlencode "team_id=$team_id" \
+      -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+      -w '\n%{http_code}')
+    http_code="${out##*$nl}"
+    http_body="${out%$nl*}"
+    if [ "$http_code" = "200" ]; then
+      team_obj=$(printf '%s' "$http_body" | jq -c '.team_info // .')
+      team_servers=$(printf '%s' "$team_obj" | jq -c \
+        '(.object_permission.mcp_servers // []) | if type == "array" then . else [] end | unique')
+      team_perms=$(printf '%s' "$team_obj" | jq -Sc \
+        '(.object_permission.mcp_tool_permissions // {})
+         | if type == "string" then (fromjson? // {}) elif type == "object" then . else {} end')
+      new_team_perms=$(printf '%s' "$team_perms" | jq -Sc \
+        --arg id "$server_id" \
+        --arg a "$mcp_alias" \
+        'del(.[$id], .[$a]) | .[$id] = ["*"]')
+      new_team_servers=$(printf '%s' "$team_servers" | jq -c \
+        --arg id "$server_id" \
+        --arg a "$mcp_alias" \
+        'if length == 0 or index($id) != null or ($a != "" and index($a) != null)
+         then . else (. + [$id] | unique) end')
+      if [ "$new_team_perms" != "$team_perms" ] || [ "$new_team_servers" != "$team_servers" ]; then
+        team_update=$(jq -cn \
+          --arg t "$team_id" \
+          --argjson s "$new_team_servers" \
+          --argjson p "$new_team_perms" \
+          '{team_id: $t, object_permission: {mcp_servers: $s, mcp_tool_permissions: $p}}')
+        out=$(curl -sS -X POST "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/team/update" \
+          -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+          -H "Content-Type: application/json" \
+          --data-binary "$team_update" \
+          -w '\n%{http_code}')
+        http_code="${out##*$nl}"
+        http_body="${out%$nl*}"
+        if [ "$http_code" != "200" ]; then
+          echo "Warning: could not update team $team_id (HTTP $http_code): $http_body"
+        fi
+      fi
+    fi
+  fi
+  # 5) Key: grant server, and store ["*"] = all current + future tools
+  updated_servers=$(printf '%s' "$current_servers" | jq -c \
+    --arg id "$server_id" \
+    '. + [$id] | unique')
+  new_key_perms=$(printf '%s' "$key_perms" | jq -Sc \
+    --arg id "$server_id" \
+    --arg a "$mcp_alias" \
+    'del(.[$id], .[$a]) | .[$id] = ["*"]')
+  update_body=$(jq -cn \
+    --arg k "$LITELLM_AUTH_KEY" \
+    --argjson s "$updated_servers" \
+    --argjson p "$new_key_perms" \
+    '{key: $k, object_permission: {mcp_servers: $s, mcp_tool_permissions: $p}}')
+  out=$(curl -sS -X POST "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/key/update" \
+    -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+    -H "Content-Type: application/json" \
+    --data-binary "$update_body" \
+    -w '\n%{http_code}')
+  http_code="${out##*$nl}"
+  http_body="${out%$nl*}"
+  if [ "$http_code" != "200" ]; then
+    echo "Could not update the key (HTTP $http_code): $http_body"
+    return 1
+  fi
+  # 6) Verify with the virtual key
+  tools_json=$(curl -sS "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/mcp-rest/tools/list" \
+    -H "Authorization: Bearer $LITELLM_AUTH_KEY")
+  tool_count=$(printf '%s' "$tools_json" | jq -r '(.tools // []) | length' 2>/dev/null)
+  echo "MCP server $mcp_name ($server_id) granted with [\"*\"]; key sees ${tool_count:-unknown} tools."
+  if [ "${tool_count:-0}" = "0" ]; then
+    echo "Warning: key sees 0 tools. Check org/user/agent/guardrails or server connect errors."
+  fi
 }
 
 # Langfuse
@@ -119080,6 +119596,10 @@ function installOpenCode()
   if [ $? -ne 0 ]; then
     return 1
   fi
+  pullImage $(getScriptImageByContainerName opencode-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
   set -e
   mkdir $HSHQ_STACKS_DIR/opencode
   mkdir $HSHQ_STACKS_DIR/opencode/config
@@ -119108,6 +119628,7 @@ function installOpenCode()
   sudo rm -f $HSHQ_STACKS_DIR/opencode/share/code-server/User/settings.json
   sudo mv $HSHQ_STACKS_DIR/opencode/settings.json $HSHQ_STACKS_DIR/opencode/share/code-server/User/settings.json
   startStopStack opencode start
+  addMCPServerLiteLLM "opencode" "oco" "http://opencode-mcp:80/mcp" http none ""
   if [ -z "$FMLNAME_OPENCODE_APP" ]; then
     set +e
     echo "ERROR: Formal name is empty, returning..."
@@ -119212,6 +119733,22 @@ services:
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
 
+  opencode-mcp:
+    image: $(getScriptImageByContainerName opencode-mcp)
+    container_name: opencode-mcp
+    hostname: opencode-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-opencode-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
 networks:
   dock-ext-net:
     name: dock-ext
@@ -119238,6 +119775,10 @@ CODE_SERVER_PASSWORD=$OPENCODE_CODESERVER_PASSWORD
 GITHUB_TOKEN=
 GH_TOKEN=
 LITELLM_AUTH_KEY=$LITELLM_AUTH_KEY
+OPENCODE_BASE_URL=http://opencode-app:4096
+MCP_SERVER_PORT=80
+ALLOW_ALL_AGGREGATE=false
+IS_STATEFUL=false
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/opencode/config/mise/config.toml
 # Mise tool configuration for opencode-docker
@@ -119458,10 +119999,25 @@ function performUpdateOpenCode()
       image_update_map[1]="mcr.microsoft.com/playwright/mcp:v0.0.70,mcr.microsoft.com/playwright/mcp:v0.0.70"
     ;;
     2)
-      newVer=v2
+      newVer=v3
       curImageList=ghcr.io/homeserverhq/opencode-docker:v3.1.0,mcr.microsoft.com/playwright/mcp:v0.0.70
       image_update_map[0]="ghcr.io/homeserverhq/opencode-docker:v3.1.0,ghcr.io/homeserverhq/opencode-docker:v3.1.0"
       image_update_map[1]="mcr.microsoft.com/playwright/mcp:v0.0.70,mcr.microsoft.com/playwright/mcp:v0.0.70"
+      pullImage $(getScriptImageByContainerName opencode-mcp)
+      if [ $? -ne 0 ]; then
+        echo "ERROR: There was a problem downloading the opencode-mcp image."
+        return 1
+      fi
+      upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing true mfUpdateOpenCodeV3
+      perform_update_report="${perform_update_report}$stack_upgrade_report"
+      return
+    ;;
+    3)
+      newVer=v3
+      curImageList=ghcr.io/homeserverhq/opencode-docker:v3.1.0,mcr.microsoft.com/playwright/mcp:v0.0.70,ghcr.io/homeserverhq/opencode-mcp:v1.0
+      image_update_map[0]="ghcr.io/homeserverhq/opencode-docker:v3.1.0,ghcr.io/homeserverhq/opencode-docker:v3.1.0"
+      image_update_map[1]="mcr.microsoft.com/playwright/mcp:v0.0.70,mcr.microsoft.com/playwright/mcp:v0.0.70"
+      image_update_map[2]="ghcr.io/homeserverhq/opencode-mcp:v1.0,ghcr.io/homeserverhq/opencode-mcp:v1.0"
     ;;
     *)
       is_upgrade_error=true
@@ -119471,6 +120027,115 @@ function performUpdateOpenCode()
   esac
   upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
   perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+function mfUpdateOpenCodeV3()
+{
+  addMCPServerLiteLLM "opencode" "oco" "http://opencode-mcp:80/mcp" http none ""
+  cat <<EOFMT > $HOME/opencode-compose.yml
+$STACK_VERSION_PREFIX opencode v3
+
+services:
+  opencode-app:
+    image: ghcr.io/homeserverhq/opencode-docker:v3.1.0
+    container_name: opencode-app
+    hostname: opencode-app
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-opencode-net
+      - dock-ext-net
+      - dock-aipriv-net
+    deploy:
+      resources:
+        limits:
+          memory: 8G
+    # Uncomment the docker.sock line below to grant your
+    # opencode agent access to the docker daemon. But do
+    # this with caution as it grants the agent access to
+    # pretty much everything, i.e. secrets, passwords, etc.
+    # Useful, but very dangerous too. Proceed with caution.
+    volumes:
+      #- /var/run/docker.sock:/var/run/docker.sock
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/shared/repos:/repos
+      - \${PORTAINER_HSHQ_STACKS_DIR}/opencode/share:/home/opencode/.local/share
+      - \${PORTAINER_HSHQ_STACKS_DIR}/opencode/agents:/home/opencode/.agents
+      - \${PORTAINER_HSHQ_STACKS_DIR}/opencode/config:/home/opencode/.config
+
+  opencode-playwright-mcp:
+    image: mcr.microsoft.com/playwright/mcp:v0.0.70
+    container_name: opencode-playwright-mcp
+    hostname: opencode-playwright-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-opencode-net
+      - dock-ext-net
+    command: [
+      "--port", "8931",
+      "--host", "0.0.0.0",
+      "--allowed-hosts", "*"
+    ]
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  opencode-mcp:
+    image: ghcr.io/homeserverhq/opencode-mcp:v1.0
+    container_name: opencode-mcp
+    hostname: opencode-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-opencode-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+networks:
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-opencode-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+
+EOFMT
+  cat <<EOFMT > $HOME/opencode.env
+TZ=\${PORTAINER_TZ}
+PUID=\${PORTAINER_UID}
+PGID=$(getent group docker | cut -d: -f3)
+OPENCODE_SERVER_USERNAME=$OPENCODE_ADMIN_USERNAME
+OPENCODE_SERVER_PASSWORD=$OPENCODE_ADMIN_PASSWORD
+OPENCODE_PORT=4096
+CODE_SERVER_PORT=8080
+CODE_SERVER_PASSWORD=$OPENCODE_CODESERVER_PASSWORD
+GITHUB_TOKEN=
+GH_TOKEN=
+LITELLM_AUTH_KEY=$LITELLM_AUTH_KEY
+OPENCODE_BASE_URL=http://opencode-app:4096
+MCP_SERVER_PORT=80
+ALLOW_ALL_AGGREGATE=false
+IS_STATEFUL=false
+EOFMT
 }
 
 # OpenSkills
@@ -124116,7 +124781,7 @@ function outputExceptionsCrowdSec()
 
 SecAction "id:900001,phase:1,pass,nolog,t:none,setvar:'tx.allowed_methods=GET HEAD POST OPTIONS PUT PATCH DELETE PROPFIND PROPPATCH MKCOL COPY MOVE LOCK UNLOCK REPORT SEARCH'"
 
-SecAction "id:900002,phase:1,pass,nolog,t:none,setvar:'tx.allowed_request_content_type=|application/x-www-form-urlencoded| |multipart/form-data| |multipart/related| |multipart/byteranges| |text/xml| |application/xml| |application/soap+xml| |application/json| |application/cloudevents+json| |application/cloudevents-batch+json| |text/plain| |text/calendar| |application/octet-stream| |application/offset+octet-stream| |application/dns-message| |application/x-protobuf| |application/grpc| |application/grpc+proto| |application/grpc-web| |application/grpc-web+proto| |application/grpc-web-text| |application/x-ndjson| |application/ndjson| |application/activity+json| |application/ld+json| |application/x-git-upload-pack-request| |application/x-git-receive-pack-request| |application/x-git-upload-pack-result| |application/x-git-receive-pack-result| |application/vnd.git-lfs+json| |application/pdf| |application/graphql| |application/graphql-response+json| |application/csp-report| |application/reports+json| |text/event-stream| |image/jpeg| |image/png| |image/webp| |image/gif| |image/svg+xml| |image/avif| |image/bmp| |image/tiff|'"
+SecAction "id:900002,phase:1,pass,nolog,t:none,setvar:'tx.allowed_request_content_type=|application/x-www-form-urlencoded| |multipart/form-data| |multipart/related| |multipart/byteranges| |text/xml| |application/xml| |application/soap+xml| |application/json| |application/cloudevents+json| |application/cloudevents-batch+json| |text/plain| |text/calendar|  |application/transit+json| |application/octet-stream| |application/offset+octet-stream| |application/dns-message| |application/x-protobuf| |application/grpc| |application/grpc+proto| |application/grpc-web| |application/grpc-web+proto| |application/grpc-web-text| |application/x-ndjson| |application/ndjson| |application/activity+json| |application/ld+json| |application/x-git-upload-pack-request| |application/x-git-receive-pack-request| |application/x-git-upload-pack-result| |application/x-git-receive-pack-result| |application/vnd.git-lfs+json| |application/pdf| |application/graphql| |application/graphql-response+json| |application/csp-report| |application/reports+json| |text/event-stream| |image/jpeg| |image/png| |image/webp| |image/gif| |image/svg+xml| |image/avif| |image/bmp| |image/tiff|'"
 
 SecRule ARGS "@rx ^data:" "id:900010,phase:2,pass,nolog,ctl:ruleRemoveById=932235,ctl:ruleRemoveById=934170,ctl:ruleRemoveById=941100,ctl:ruleRemoveById=941130,ctl:ruleRemoveById=941170"
 
@@ -124203,6 +124868,9 @@ SecRule SERVER_NAME "@rx ^$SUB_HERMES_AGENT_WEBUI\." "id:9102400,phase:1,pass,no
 SecRule SERVER_NAME "@rx ^$SUB_CHATWOOT_APP\." "id:9102500,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetByTag=OWASP_CRS;REQUEST_COOKIES:cw_d_session_info"
 
 SecRule SERVER_NAME "@rx ^$SUB_OPENDESIGN_APP\." "id:9102600,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
+
+SecRule SERVER_NAME "@rx ^$SUB_PENPOT\." "id:9102700,phase:1,pass,nolog,t:none,chain"
+    SecRule REQUEST_URI "@rx ^/ws/" "ctl:ruleRemoveById=943120"
 
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/crowdsec/hshq-behavior.yaml
