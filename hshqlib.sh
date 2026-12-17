@@ -1,5 +1,5 @@
 #!/bin/bash
-HSHQ_LIB_SCRIPT_VERSION=253
+HSHQ_LIB_SCRIPT_VERSION=254
 LOG_LEVEL=info
 
 # Copyright (C) 2023 HomeServerHQ <drdoug@homeserverhq.com>
@@ -15663,7 +15663,7 @@ function updateGlobalVarsEnvFile()
   sed -i "s|^TZ=.*|TZ=\${PORTAINER_TZ}|g" $curEnv
 }
 
-function envToJson()
+function oldenvToJson()
 {
   # A kludgy function, but spaces and multiple equal signs in the values are just a pain...
   if [ -z "$1" ]; then
@@ -15684,6 +15684,27 @@ function envToJson()
   jsonstring="${jsonstring%?}]"
   IFS=$OLDIFS
   echo "$jsonstring"
+}
+
+function envToJson()
+{
+  if [ -z "${1:-}" ]; then
+    echo "[]"
+    return
+  fi
+  jq -Rn '
+    [inputs
+     | sub("\r$"; "")
+     | select(test("^[A-Za-z_][A-Za-z0-9_]*="))
+     | capture("^(?<name>[^=]+)=(?<value>.*)$")
+     | .value |= (
+         if (startswith("\u0027") and endswith("\u0027"))
+            or (startswith("\"") and endswith("\""))
+         then .[1:-1] else . end
+       )
+     | {name, value}
+    ]
+  ' < "$1"
 }
 
 function extractStackToHome()
@@ -20813,6 +20834,7 @@ function checkUpdateVersion()
     return
   fi
   is_update_performed=false
+  is_crowdsec_config_updated=false
   if [ $HSHQ_VERSION -lt $HSHQ_LIB_SCRIPT_VERSION ]; then
     set +e
     checkAddAllNewSvcs
@@ -21442,6 +21464,12 @@ function checkUpdateVersion()
     echo "Updating to Version 253..."
     version253Update
     HSHQ_VERSION=253
+    updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
+  fi
+  if [ $HSHQ_VERSION -lt 254 ]; then
+    echo "Updating to Version 254..."
+    version254Update
+    HSHQ_VERSION=254
     updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
   fi
   if [ $HSHQ_VERSION -lt $HSHQ_LIB_SCRIPT_VERSION ]; then
@@ -24930,6 +24958,20 @@ function version252Update()
 
 function version253Update()
 {
+  updateCrowdSecExceptions
+}
+
+function version254Update()
+{
+  set +e
+  grep -q "buffers" $HSHQ_STACKS_DIR/authelia/config/configuration.yml > /dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    sed -i '/    enable_expvars: false/a\
+  buffers:\
+    read: 32768\
+    write: 32768' $HSHQ_STACKS_DIR/authelia/config/configuration.yml
+    docker container restart authelia > /dev/null 2>&1
+  fi
   updateCrowdSecExceptions
 }
 
@@ -30871,6 +30913,9 @@ EOFAU
   newuser_presenton_api_key=$(addPrimaryUserPresenton "$addPUUID" "$addPUPassword")
   newuser_twenty_api_key=$(addPrimaryUserTwenty "$addPUUID" "$addPUEmailAddress" "$addPUPassword" "$addPUFirstName" "$addPULastName" "$newuser_mailu_app_password" "$newuser_nextcloud_app_password")
   addPrimaryUserCalDiy "$addPUUID" "$addPUEmailAddress" "$addPUPassword" "${addPUFirstName} ${addPULastName}" false "$addPUUID" "$newuser_nextcloud_app_password"
+  newuser_kimai_api_key=$(openssl rand -hex 32)
+  addPrimaryUserKimai "$addPUUID" "$addPUEmailAddress" "$addPUFirstName" "$addPULastName" "$newuser_kimai_api_key"
+  addPrimaryUserChatwoot "$addPUFirstName $addPULastName" "$addPUEmailAddress" "$addPUPassword"
   if ! [ "$addPUIsLDAPAdmin" = "true" ]; then
     newuser_ragflow_api_key=$(addPrimaryUserRAGFlow "$addPUEmailAddress" "$addPUFirstName $addPULastName" "$addPUPassword")
   fi
@@ -30923,7 +30968,9 @@ EOFIM
         --arg twenty_api_key "$newuser_twenty_api_key" \
         --arg ragflow_api_key "$newuser_ragflow_api_key" \
         --arg biblecr_api_key "$BIBLECR_API_KEY" \
-        '{immich_api_key: $immich_api_key, nextcloud_api_key: $nextcloud_api_key, paperless_api_key: $paperless_api_key, opennotebook_api_key: $opennotebook_api_key, linkwarden_api_key: $linkwarden_api_key, hedgedoc_api_key: $hedgedoc_api_key, mealie_api_key: $mealie_api_key, presenton_api_key: $presenton_api_key, twenty_api_key: $twenty_api_key, ragflow_api_key: $ragflow_api_key, biblecr_api_key: $biblecr_api_key}')
+        --arg kimai_api_key "$newuser_kimai_api_key" \
+        --arg chatwoot_api_key "$newuser_chatwoot_api_key" \
+        '{immich_api_key: $immich_api_key, nextcloud_api_key: $nextcloud_api_key, paperless_api_key: $paperless_api_key, opennotebook_api_key: $opennotebook_api_key, linkwarden_api_key: $linkwarden_api_key, hedgedoc_api_key: $hedgedoc_api_key, mealie_api_key: $mealie_api_key, presenton_api_key: $presenton_api_key, twenty_api_key: $twenty_api_key, ragflow_api_key: $ragflow_api_key, biblecr_api_key: $biblecr_api_key, kimai_api_key: $kimai_api_key, chatwoot_api_key: $chatwoot_api_key}')
     curl -s -X POST "https://$SUB_OPENWEBUI_APP.$HOMESERVER_DOMAIN/api/v1/tools/id/mcpkeyvault_tool/valves/user/update" -H "Authorization: Bearer $OPENWEBUI_PU_API_KEY" -H "Content-Type: application/json" -d "$jsonbody" > /dev/null 2>&1
     docker exec openwebui-db bash -lc "PGPASSWORD=\"\$POSTGRES_PASSWORD\" psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -v ON_ERROR_STOP=1 -c \"INSERT INTO access_grant (id, resource_type, resource_id, principal_type, principal_id, permission, created_at) VALUES (gen_random_uuid()::text, 'knowledge', '$AUTOKB_PKB_REMOTE_TARGET_ID', 'user', '$OPENWEBUI_PU_UUID', 'read', EXTRACT(EPOCH FROM NOW())::bigint);\""
   fi
@@ -32092,7 +32139,134 @@ const fail = (message) => { throw new Error(message); };
   }
 })();
 NODE
-  printf '%s' "$payload" | docker exec -i "caldiy-app" npx ts-node --transpile-only -e "$js"
+  printf '%s' "$payload" | docker exec -i "caldiy-app" npx ts-node --transpile-only -e "$js" > /dev/null 2>&1
+}
+
+function addPrimaryUserKimai()
+{
+  set +e
+  docker ps | grep -q kimai-app > /dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    return
+  fi
+  local user_uid="$1"
+  local user_email="$2"
+  local user_first_name="$3"
+  local user_last_name="$4"
+  local user_api_key="$5"
+  [[ -n "$user_uid" && ${#user_uid} -le 180 ]] || { printf 'Username is required and must be at most 180 characters\n' >&2; return 1; }
+  [[ ${#user_email} -le 180 && "$user_email" != *[[:space:]]* && "$user_email" == ?*@?*.* && "$user_email" != *. && "${user_email#*@}" != *@* ]] || { printf 'Email address is invalid\n' >&2; return 1; }
+  [[ "$user_first_name" != *[$'\t\n\r']* && "$user_last_name" != *[$'\t\n\r']* ]] || { printf 'Names must not contain control characters\n' >&2; return 1; }
+  case "$(MYSQL_PWD="$KIMAI_DATABASE_USER_PASSWORD" docker exec -i -e MYSQL_PWD kimai-db mariadb --batch --skip-column-names --default-character-set=utf8mb4 --protocol=TCP --host=127.0.0.1 --user="$KIMAI_DATABASE_USER" "$KIMAI_DATABASE_NAME" <<SQL
+START TRANSACTION;
+SET @username := CONVERT(FROM_BASE64('$(printf '%s' "$user_uid" | base64 -w0)') USING utf8mb4);
+SET @email := CONVERT(FROM_BASE64('$(printf '%s' "$user_email" | base64 -w0)') USING utf8mb4);
+SET @alias := NULLIF(TRIM(CONCAT_WS(' ', NULLIF(TRIM(CONVERT(FROM_BASE64('$(printf '%s' "$user_first_name" | base64 -w0)') USING utf8mb4)), ''), NULLIF(TRIM(CONVERT(FROM_BASE64('$(printf '%s' "$user_last_name" | base64 -w0)') USING utf8mb4)), ''))), '');SELECT id, auth, enabled INTO @uid, @auth, @enabled FROM kimai2_users WHERE username = @username LIMIT 1;
+SET @valid := (@alias IS NULL OR CHAR_LENGTH(@alias) <= 60) AND CHAR_LENGTH(@email) BETWEEN 3 AND 180 AND CHAR_LENGTH(@username) BETWEEN 1 AND 180;
+INSERT INTO kimai2_users (username, email, alias, enabled, password, auth, roles, totp_enabled, system_account, registration_date) SELECT @username, @email, @alias, 1, '', 'ldap', '["ROLE_USER"]', 0, 0, NOW() FROM DUAL WHERE @uid IS NULL AND @valid = 1 AND NOT EXISTS (SELECT 1 FROM kimai2_users WHERE email = @email);
+SET @created := ROW_COUNT();
+SET @status := CASE WHEN @uid IS NOT NULL AND @auth = 'ldap' AND @enabled = 1 THEN 'ok' WHEN @uid IS NOT NULL AND @auth = 'ldap' THEN 'ldap_disabled' WHEN @uid IS NOT NULL THEN 'other_auth' WHEN @created = 1 THEN 'created' WHEN @alias IS NOT NULL AND CHAR_LENGTH(@alias) > 60 THEN 'name_too_long' WHEN EXISTS (SELECT 1 FROM kimai2_users WHERE email = @email) THEN 'email_exists' ELSE 'invalid' END;
+COMMIT;
+SELECT @status;
+SQL
+)" in
+    ok|created) setUserAPIKeyKimai "$user_uid" "$user_api_key" "MCP";;
+    ldap_disabled) printf 'LDAP account exists but is disabled\n' >&2; return 1;;
+    other_auth) printf 'An account with this username exists with a different authentication method\n' >&2; return 1;;
+    name_too_long) printf 'Display name must be at most 60 characters\n' >&2; return 1;;
+    email_exists) printf 'Email address already belongs to another account\n' >&2; return 1;;
+    *) printf 'Failed to create LDAP user\n' >&2; return 1;;
+  esac
+  return 0
+}
+
+function addPrimaryUserChatwoot()
+{
+  newuser_chatwoot_api_key=""
+  set +e
+  docker ps | grep -q chatwoot-app > /dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    return
+  fi
+  local user_name="${1}"
+  local user_email="${2}"
+  local user_password="${3}"
+  local user_role="agent"
+  local account_id="1"
+  local name_b64 email_b64 password_b64 role_b64 account_b64
+  local ruby_script runner_output
+  name_b64="$(printf '%s' "$user_name" | base64 | tr -d '\n')"
+  email_b64="$(printf '%s' "$user_email" | base64 | tr -d '\n')"
+  password_b64="$(printf '%s' "$user_password" | base64 | tr -d '\n')"
+  role_b64="$(printf '%s' "$user_role" | base64 | tr -d '\n')"
+  account_b64="$(printf '%s' "$account_id" | base64 | tr -d '\n')"
+  ruby_script=$(cat <<RUBY
+  require 'base64'
+  name = Base64.strict_decode64('${name_b64}')
+  email = Base64.strict_decode64('${email_b64}')
+  password = Base64.strict_decode64('${password_b64}')
+  role = Base64.strict_decode64('${role_b64}')
+  account_id = Base64.strict_decode64('${account_b64}').to_i
+  email = email.strip.downcase
+  begin
+    account = Account.find(account_id)
+    Current.account = account
+    existing_user = User.find_by(email: email)
+    existing_member = existing_user&.account_users&.find_by(account_id: account.id)
+    if existing_member
+      token = existing_user.access_token || existing_user.create_access_token
+      puts "User already provisioned: account_id=#{account.id} user_id=#{existing_user.id} email=#{email} role=#{existing_member.role}"
+      puts "newuser_chatwoot_api_key=#{token.token}"
+      exit 0
+    end
+    inviter = account.account_users.find_by(role: AccountUser.roles['administrator'])&.user
+    user = nil
+    account.with_lock do
+      raise 'Account limit exceeded. Please purchase more licenses' unless account.usage_limits[:agents] > account.account_users.count
+      ActiveRecord::Base.transaction do
+        if existing_user
+          user = existing_user
+        else
+          user = User.new(
+            email: email,
+            name: name,
+            password: password,
+            password_confirmation: password
+          )
+          user.skip_confirmation!
+          user.skip_confirmation_notification!
+          user.save!
+        end
+        AccountUser.create!(
+          account: account,
+          user: user,
+          role: role,
+          inviter: inviter,
+          availability: :offline,
+          auto_offline: false
+        )
+      end
+    end
+    token = user.access_token || user.create_access_token
+    puts "User provisioned: account_id=#{account.id} user_id=#{user.id} email=#{email} role=#{role}"
+    puts "newuser_chatwoot_api_key=#{token.token}"
+  rescue StandardError => e
+    warn "ERROR: #{e.message}"
+    exit 1
+  end
+RUBY
+)
+  if ! runner_output="$(printf '%s' "$ruby_script" | docker exec -i chatwoot-app bundle exec rails runner - 2>&1)"; then
+    printf '%s\n' "$runner_output" >&2
+    printf 'Failed to provision user\n' >&2
+    return 1
+  fi
+  newuser_chatwoot_api_key="$(printf '%s\n' "$runner_output" | sed -n 's/^newuser_chatwoot_api_key=//p' | tail -n1)"
+  printf '%s\n' "$runner_output" | grep -v '^newuser_chatwoot_api_key=' || true
+  if [[ -z "$newuser_chatwoot_api_key" ]]; then
+    printf 'Failed to read user API key\n' >&2
+    return 1
+  fi
 }
 
 function addPrimaryGroupMCPServerOpenWebUI()
@@ -32499,9 +32673,11 @@ function loadPinnedDockerImages()
   IMG_PAPERLESS_MCP=ghcr.io/homeserverhq/paperless-mcp:v2
   IMG_PASTEFY=mirror.gcr.io/interaapps/pastefy:7.1.5
   IMG_PEERTUBE_APP=mirror.gcr.io/chocobozzz/peertube:v7.3.0-bookworm
-  IMG_PENPOT_BACKEND=mirror.gcr.io/penpotapp/backend:2.11.1
-  IMG_PENPOT_FRONTEND=mirror.gcr.io/penpotapp/frontend:2.11.1
-  IMG_PENPOT_EXPORTER=mirror.gcr.io/penpotapp/exporter:2.11.1
+  IMG_PENPOT_BACKEND=mirror.gcr.io/penpotapp/backend:2.20.0
+  IMG_PENPOT_FRONTEND=mirror.gcr.io/penpotapp/frontend:2.20.0
+  IMG_PENPOT_EXPORTER=mirror.gcr.io/penpotapp/exporter:2.20.0
+  IMG_PENPOT_ADMIN=mirror.gcr.io/penpotapp/admin-console:2.20.0
+  IMG_PENPOT_MCP=mirror.gcr.io/penpotapp/mcp:2.20.0
   IMG_PHOTOPRISM_APP=mirror.gcr.io/photoprism/photoprism:251130
   IMG_PIPED_FRONTEND=1337kavin/piped-frontend:latest
   IMG_PIPED_PROXY=1337kavin/piped-proxy:latest
@@ -32673,6 +32849,7 @@ function loadPinnedDockerImages()
   IMG_VOICEBOX_APP=hshq/voicebox:v1
   IMG_OPENCODE_APP=ghcr.io/homeserverhq/opencode-docker:v3.1.0
   IMG_OPENCODE_PLAYWRIGHT=mcr.microsoft.com/playwright/mcp:v0.0.70
+  IMG_OPENCODE_MCP=ghcr.io/homeserverhq/opencode-mcp:v1.0
   IMG_OPENSKILLS_APP=hshq/openskills:v1
   IMG_EMAILCLASSIFIERAI_APP=ghcr.io/homeserverhq/emailclassifierai:v6
   IMG_HERMES_APP=hshq/hermes-agent:v1
@@ -32718,6 +32895,12 @@ function loadPinnedDockerImages()
   IMG_BIBLECR_MCP=ghcr.io/homeserverhq/bible-cross-references-mcp:v0.1
   IMG_ARTCRAFT_APP=mirror.gcr.io/linuxserver/craft-apps:v0.24.6-ls28
   IMG_ARTCRAFT_MCP=ghcr.io/jw2122-kiwi/artcraft-mcp:73fca6cbdb0076c0b1adcb9e0131e6f0571314fa
+  IMG_KIMAI_APP=mirror.gcr.io/kimai/kimai2:2.75.0
+  IMG_KIMAI_MCP=ghcr.io/homeserverhq/kimai-mcp:v1.0
+  IMG_CHATWOOT_APP=mirror.gcr.io/chatwoot/chatwoot:v4.20.3-ce
+  IMG_CHATWOOT_MCP=ghcr.io/homeserverhq/chatwoot-mcp:v1.0
+  IMG_OPENDESIGN_APP=ghcr.io/homeserverhq/open-design-app:v0.27.4
+  IMG_OPENDESIGN_MCP=ghcr.io/homeserverhq/open-design-mcp:v0.27.4
 #ADD_NEW_IMAGES_HERE
 }
 
@@ -32844,7 +33027,7 @@ function getScriptStackVersion()
     grampsweb)
       echo "v4" ;;
     penpot)
-      echo "v4" ;;
+      echo "v5" ;;
     espocrm)
       echo "v4" ;;
     immich)
@@ -33058,7 +33241,7 @@ function getScriptStackVersion()
     voicebox)
       echo "v1" ;;
     opencode)
-      echo "v2" ;;
+      echo "v3" ;;
     openskills)
       echo "v1" ;;
     emailclassifierai)
@@ -33100,6 +33283,12 @@ function getScriptStackVersion()
     biblecr)
       echo "v1" ;;
     artcraft)
+      echo "v1" ;;
+    kimai)
+      echo "v1" ;;
+    chatwoot)
+      echo "v1" ;;
+    opendesign)
       echo "v1" ;;
 #ADD_NEW_SCRIPT_STACK_VERSION_HERE
   esac
@@ -33238,6 +33427,8 @@ function pullDockerImages()
   buildOrPullImage $IMG_PENPOT_BACKEND
   buildOrPullImage $IMG_PENPOT_FRONTEND
   buildOrPullImage $IMG_PENPOT_EXPORTER
+  buildOrPullImage $IMG_PENPOT_ADMIN
+  buildOrPullImage $IMG_PENPOT_MCP
   buildOrPullImage $IMG_ESPOCRM_APP
   buildOrPullImage $IMG_IMMICH_DB
   buildOrPullImage $IMG_IMMICH_APP
@@ -33413,6 +33604,7 @@ function pullDockerImages()
   buildOrPullImage $IMG_VOICEBOX_APP
   buildOrPullImage $IMG_OPENCODE_APP
   buildOrPullImage $IMG_OPENCODE_PLAYWRIGHT
+  buildOrPullImage $IMG_OPENCODE_MCP
   buildOrPullImage $IMG_OPENSKILLS_APP
   buildOrPullImage $IMG_EMAILCLASSIFIERAI_APP
   buildOrPullImage $IMG_HERMES_APP
@@ -33458,6 +33650,12 @@ function pullDockerImages()
   buildOrPullImage $IMG_BIBLECR_MCP
   buildOrPullImage $IMG_ARTCRAFT_APP
   buildOrPullImage $IMG_ARTCRAFT_MCP
+  buildOrPullImage $IMG_KIMAI_APP
+  buildOrPullImage $IMG_KIMAI_MCP
+  buildOrPullImage $IMG_CHATWOOT_APP
+  buildOrPullImage $IMG_CHATWOOT_MCP
+  buildOrPullImage $IMG_OPENDESIGN_APP
+  buildOrPullImage $IMG_OPENDESIGN_MCP
 #ADD_NEW_PULL_DOCKER_IMAGES_HERE
 }
 
@@ -35752,6 +35950,45 @@ BIBLECR_API_KEY=
 # ArtCraft (Service Details) BEGIN
 ARTCRAFT_INIT_ENV=true
 # ArtCraft (Service Details) END
+
+# Kimai (Service Details) BEGIN
+KIMAI_INIT_ENV=true
+KIMAI_ADMIN_USERNAME=
+KIMAI_ADMIN_EMAIL_ADDRESS=
+KIMAI_ADMIN_PASSWORD=
+KIMAI_DATABASE_NAME=
+KIMAI_DATABASE_ROOT_PASSWORD=
+KIMAI_DATABASE_USER=
+KIMAI_DATABASE_USER_PASSWORD=
+KIMAI_DATABASE_READONLYUSER=
+KIMAI_DATABASE_READONLYUSER_PASSWORD=
+KIMAI_REDIS_PASSWORD=
+KIMAI_APP_SECRET=
+KIMAI_ADMIN_API_KEY=
+# Kimai (Service Details) END
+
+# Chatwoot (Service Details) BEGIN
+CHATWOOT_INIT_ENV=true
+CHATWOOT_ADMIN_USERNAME=
+CHATWOOT_ADMIN_EMAIL_ADDRESS=
+CHATWOOT_ADMIN_PASSWORD=
+CHATWOOT_DATABASE_NAME=
+CHATWOOT_DATABASE_USER=
+CHATWOOT_DATABASE_USER_PASSWORD=
+CHATWOOT_DATABASE_READONLYUSER=
+CHATWOOT_DATABASE_READONLYUSER_PASSWORD=
+CHATWOOT_REDIS_PASSWORD=
+CHATWOOT_SECRET_KEY_BASE=
+CHATWOOT_ADMIN_API_KEY=
+# Chatwoot (Service Details) END
+
+# OpenDesign (Service Details) BEGIN
+OPENDESIGN_INIT_ENV=true
+OPENDESIGN_API_TOKEN=
+OPENDESIGN_MCP_READONLY_KEY=
+OPENDESIGN_MCP_SAFEWRITE_KEY=
+OPENDESIGN_MCP_ALL_KEY=
+# OpenDesign (Service Details) END
 
 # Service Details END
 EOFCF
@@ -41048,6 +41285,110 @@ function initServicesCredentials()
     BIBLECR_API_KEY=$(pwgen -c -n 32 1)
     updateConfigVar BIBLECR_API_KEY $BIBLECR_API_KEY
   fi
+  if [ -z "$KIMAI_ADMIN_USERNAME" ]; then
+    KIMAI_ADMIN_USERNAME=$ADMIN_USERNAME_BASE"_kimai"
+    updateConfigVar KIMAI_ADMIN_USERNAME $KIMAI_ADMIN_USERNAME
+  fi
+  if [ -z "$KIMAI_ADMIN_EMAIL_ADDRESS" ]; then
+    KIMAI_ADMIN_EMAIL_ADDRESS=$KIMAI_ADMIN_USERNAME@$HOMESERVER_DOMAIN
+    updateConfigVar KIMAI_ADMIN_EMAIL_ADDRESS $KIMAI_ADMIN_EMAIL_ADDRESS
+  fi
+  if [ -z "$KIMAI_ADMIN_PASSWORD" ]; then
+    KIMAI_ADMIN_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar KIMAI_ADMIN_PASSWORD $KIMAI_ADMIN_PASSWORD
+  fi
+  if [ -z "$KIMAI_DATABASE_NAME" ]; then
+    KIMAI_DATABASE_NAME=kimaidb
+    updateConfigVar KIMAI_DATABASE_NAME $KIMAI_DATABASE_NAME
+  fi
+  if [ -z "$KIMAI_DATABASE_ROOT_PASSWORD" ]; then
+    KIMAI_DATABASE_ROOT_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar KIMAI_DATABASE_ROOT_PASSWORD $KIMAI_DATABASE_ROOT_PASSWORD
+  fi
+  if [ -z "$KIMAI_DATABASE_USER" ]; then
+    KIMAI_DATABASE_USER=kimai-user
+    updateConfigVar KIMAI_DATABASE_USER $KIMAI_DATABASE_USER
+  fi
+  if [ -z "$KIMAI_DATABASE_USER_PASSWORD" ]; then
+    KIMAI_DATABASE_USER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar KIMAI_DATABASE_USER_PASSWORD $KIMAI_DATABASE_USER_PASSWORD
+  fi
+  if [ -z "$KIMAI_DATABASE_READONLYUSER" ]; then
+    KIMAI_DATABASE_READONLYUSER=kimai-readonly
+    updateConfigVar KIMAI_DATABASE_READONLYUSER $KIMAI_DATABASE_READONLYUSER
+  fi
+  if [ -z "$KIMAI_DATABASE_READONLYUSER_PASSWORD" ]; then
+    KIMAI_DATABASE_READONLYUSER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar KIMAI_DATABASE_READONLYUSER_PASSWORD $KIMAI_DATABASE_READONLYUSER_PASSWORD
+  fi
+  if [ -z "$KIMAI_REDIS_PASSWORD" ]; then
+    KIMAI_REDIS_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar KIMAI_REDIS_PASSWORD $KIMAI_REDIS_PASSWORD
+  fi
+  if [ -z "$KIMAI_APP_SECRET" ]; then
+    KIMAI_APP_SECRET=$(openssl rand -hex 32)
+    updateConfigVar KIMAI_APP_SECRET $KIMAI_APP_SECRET
+  fi
+  if [ -z "$KIMAI_ADMIN_API_KEY" ]; then
+    KIMAI_ADMIN_API_KEY=$(openssl rand -hex 32)
+    updateConfigVar KIMAI_ADMIN_API_KEY $KIMAI_ADMIN_API_KEY
+  fi
+  if [ -z "$CHATWOOT_ADMIN_USERNAME" ]; then
+    CHATWOOT_ADMIN_USERNAME=$ADMIN_USERNAME_BASE"_chatwoot"
+    updateConfigVar CHATWOOT_ADMIN_USERNAME $CHATWOOT_ADMIN_USERNAME
+  fi
+  if [ -z "$CHATWOOT_ADMIN_EMAIL_ADDRESS" ]; then
+    CHATWOOT_ADMIN_EMAIL_ADDRESS=$CHATWOOT_ADMIN_USERNAME@$HOMESERVER_DOMAIN
+    updateConfigVar CHATWOOT_ADMIN_EMAIL_ADDRESS $CHATWOOT_ADMIN_EMAIL_ADDRESS
+  fi
+  if [ -z "$CHATWOOT_ADMIN_PASSWORD" ]; then
+    CHATWOOT_ADMIN_PASSWORD=$(getPasswordWithSymbol 32)
+    updateConfigVar CHATWOOT_ADMIN_PASSWORD $CHATWOOT_ADMIN_PASSWORD
+  fi
+  if [ -z "$CHATWOOT_DATABASE_NAME" ]; then
+    CHATWOOT_DATABASE_NAME=chatwootdb
+    updateConfigVar CHATWOOT_DATABASE_NAME $CHATWOOT_DATABASE_NAME
+  fi
+  if [ -z "$CHATWOOT_DATABASE_USER" ]; then
+    CHATWOOT_DATABASE_USER=chatwoot-user
+    updateConfigVar CHATWOOT_DATABASE_USER $CHATWOOT_DATABASE_USER
+  fi
+  if [ -z "$CHATWOOT_DATABASE_USER_PASSWORD" ]; then
+    CHATWOOT_DATABASE_USER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar CHATWOOT_DATABASE_USER_PASSWORD $CHATWOOT_DATABASE_USER_PASSWORD
+  fi
+  if [ -z "$CHATWOOT_DATABASE_READONLYUSER" ]; then
+    CHATWOOT_DATABASE_READONLYUSER=chatwoot-readonly
+    updateConfigVar CHATWOOT_DATABASE_READONLYUSER $CHATWOOT_DATABASE_READONLYUSER
+  fi
+  if [ -z "$CHATWOOT_DATABASE_READONLYUSER_PASSWORD" ]; then
+    CHATWOOT_DATABASE_READONLYUSER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar CHATWOOT_DATABASE_READONLYUSER_PASSWORD $CHATWOOT_DATABASE_READONLYUSER_PASSWORD
+  fi
+  if [ -z "$CHATWOOT_REDIS_PASSWORD" ]; then
+    CHATWOOT_REDIS_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar CHATWOOT_REDIS_PASSWORD $CHATWOOT_REDIS_PASSWORD
+  fi
+  if [ -z "$CHATWOOT_SECRET_KEY_BASE" ]; then
+    CHATWOOT_SECRET_KEY_BASE=$(openssl rand -hex 64)
+    updateConfigVar CHATWOOT_SECRET_KEY_BASE $CHATWOOT_SECRET_KEY_BASE
+  fi
+  if [ -z "$OPENDESIGN_API_TOKEN" ]; then
+    OPENDESIGN_API_TOKEN=$(openssl rand -hex 32)
+    updateConfigVar OPENDESIGN_API_TOKEN "$OPENDESIGN_API_TOKEN"
+  fi
+  if [ -z "$OPENDESIGN_MCP_READONLY_KEY" ]; then
+    OPENDESIGN_MCP_READONLY_KEY="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+    updateConfigVar OPENDESIGN_MCP_READONLY_KEY "$OPENDESIGN_MCP_READONLY_KEY"
+  fi
+  if [ -z "$OPENDESIGN_MCP_SAFEWRITE_KEY" ]; then
+    OPENDESIGN_MCP_SAFEWRITE_KEY="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+    updateConfigVar OPENDESIGN_MCP_SAFEWRITE_KEY "$OPENDESIGN_MCP_SAFEWRITE_KEY"
+  fi
+  if [ -z "$OPENDESIGN_MCP_ALL_KEY" ]; then
+    OPENDESIGN_MCP_ALL_KEY="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+    updateConfigVar OPENDESIGN_MCP_ALL_KEY "$OPENDESIGN_MCP_ALL_KEY"
+  fi
 #ADD_NEW_SVC_CREDENTIALS_HERE
   # RelayServer credentials
   if [ -z "$CLIENTDNS_USER1_ADMIN_USERNAME" ]; then
@@ -41201,9 +41542,6 @@ function checkCreateNonbackupDirByStack()
       ;;
     "ragflow")
       mkdir -p $HSHQ_NONBACKUP_DIR/ragflow/kvrocks
-      ;;
-    "caldiy")
-      mkdir -p $HSHQ_NONBACKUP_DIR/caldiy/redis
       ;;
 #ADD_NEW_NONBACKUP_DIRS_HERE
     *)
@@ -41518,6 +41856,9 @@ function initServiceVars()
   checkAddSvc "SVCD_CALDIY_APP=caldiy,caldiy,other,user,CalDiy,caldiy,hshq"
   checkAddSvc "SVCD_BIBLECR_APP=biblecr,biblecr,other,user,BibleCR,biblecr,hshq"
   checkAddSvc "SVCD_ARTCRAFT_APP=artcraft,artcraft,primary,user,ArtCraft,artcraft,hshq"
+  checkAddSvc "SVCD_KIMAI_APP=kimai,kimai,primary,user,Kimai,kimai,hshq"
+  checkAddSvc "SVCD_CHATWOOT_APP=chatwoot,chatwoot,primary,user,Chatwoot,chatwoot,hshq"
+  checkAddSvc "SVCD_OPENDESIGN_APP=opendesign,opendesign,primary,user,OpenDesign,opendesign,hshq"
 #ADD_NEW_SVC_VARS_HERE
   set -e
 }
@@ -41900,6 +42241,12 @@ function installStackByName()
       installBibleCR $is_integrate ;;
     artcraft)
       installArtCraft $is_integrate ;;
+    kimai)
+      installKimai $is_integrate ;;
+    chatwoot)
+      installChatwoot $is_integrate ;;
+    opendesign)
+      installOpenDesign $is_integrate ;;
 #ADD_NEW_INSTALL_STACK_HERE
   esac
   stack_install_retval=$?
@@ -42296,6 +42643,12 @@ function performUpdateStackByName()
       performUpdateBibleCR ;;
     artcraft)
       performUpdateArtCraft ;;
+    kimai)
+      performUpdateKimai ;;
+    chatwoot)
+      performUpdateChatwoot ;;
+    opendesign)
+      performUpdateOpenDesign ;;
 #ADD_NEW_PERFORM_UPDATE_STACK_HERE
   esac
 }
@@ -42508,6 +42861,9 @@ function getAutheliaBlock()
   retval="${retval}        - $SUB_HALOSPEAK_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_HALOSPEAK_API.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_ARTCRAFT_APP.$HOMESERVER_DOMAIN\n"
+  retval="${retval}        - $SUB_KIMAI_APP.$HOMESERVER_DOMAIN\n"
+  retval="${retval}        - $SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN\n"
+  retval="${retval}        - $SUB_OPENDESIGN_APP.$HOMESERVER_DOMAIN\n"
 #ADD_NEW_AUTHELIA_PRIMARY_HERE
   retval="${retval}# Authelia ${LDAP_PRIMARY_USER_GROUP_NAME} END\n"
   retval="${retval}      policy: one_factor\n"
@@ -42769,6 +43125,9 @@ function emailVaultwardenCredentials()
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_MDCOLLAB_APP}-Admin" https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $MDCOLLAB_ADMIN_USERNAME $MDCOLLAB_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_SECRETSANTA_APP}-Admin" https://$SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $SECRETSANTA_ADMIN_USERNAME $SECRETSANTA_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_CALDIY_APP}-Admin" https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/auth/login $HOMESERVER_ABBREV $CALDIY_ADMIN_EMAIL_ADDRESS $CALDIY_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_KIMAI_APP}-Admin" https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN/en/login $HOMESERVER_ABBREV $KIMAI_ADMIN_EMAIL_ADDRESS $KIMAI_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_CHATWOOT_APP}-Admin" https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN/app/login $HOMESERVER_ABBREV $CHATWOOT_ADMIN_EMAIL_ADDRESS $CHATWOOT_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_OPENDESIGN_APP}-Admin" https://$SUB_OPENDESIGN_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV open-design $OPENDESIGN_API_TOKEN)"\n"
 #ADD_NEW_VW_CREDS_HERE
 
   # RelayServer
@@ -42794,7 +43153,7 @@ function emailUserVaultwardenCredentials()
   vw_password="$3"
   strOutput="________________________________________________________________________\n\n"
   strOutput=$strOutput"folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n"
-  strOutput=${strOutput}$(getSvcCredentialsVW "LDAP Services - Username" "\"https://$SUB_AUTHELIA.$HOMESERVER_DOMAIN/,https://$SUB_CALIBRE_WEB.$HOMESERVER_DOMAIN/login,https://$SUB_GITEA.$HOMESERVER_DOMAIN/user/login,https://$SUB_JELLYFIN.$HOMESERVER_DOMAIN/web/#/login,https://$SUB_MASTODON.$HOMESERVER_DOMAIN/auth/sign_in,https://$SUB_MATRIX_ELEMENT_PUBLIC.$HOMESERVER_DOMAIN/#/login,https://$SUB_MATRIX_ELEMENT_PRIVATE.$HOMESERVER_DOMAIN/#/login,https://$SUB_MEALIE.$HOMESERVER_DOMAIN/login,https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN/login,https://$SUB_OPENLDAP_MANAGER.$HOMESERVER_DOMAIN/log_in/,https://$SUB_PEERTUBE.$HOMESERVER_DOMAIN/login,https://$SUB_ESPOCRM.$HOMESERVER_DOMAIN/,https://$SUB_PIXELFED.$HOMESERVER_DOMAIN/login,https://$SUB_MESHCENTRAL.$HOMESERVER_DOMAIN/,https://$SUB_KANBOARD.$HOMESERVER_DOMAIN/,https://$SUB_EASYAPPOINTMENTS.$HOMESERVER_DOMAIN/index.php/login,https://$SUB_OPENPROJECT_APP.$HOMESERVER_DOMAIN/login,https://$SUB_ZAMMAD_APP.$HOMESERVER_DOMAIN/#login,https://$SUB_ZULIP_APP.$HOMESERVER_DOMAIN/login/,https://$SUB_ZULIP_APP.$HOMESERVER_DOMAIN/accounts/login/,https://$SUB_DOLIBARR_APP.$HOMESERVER_DOMAIN/,https://$SUB_METABASE.$HOMESERVER_DOMAIN/auth/login,https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login\"" $HOMESERVER_ABBREV $vw_username $vw_password)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "LDAP Services - Username" "\"https://$SUB_AUTHELIA.$HOMESERVER_DOMAIN/,https://$SUB_CALIBRE_WEB.$HOMESERVER_DOMAIN/login,https://$SUB_GITEA.$HOMESERVER_DOMAIN/user/login,https://$SUB_JELLYFIN.$HOMESERVER_DOMAIN/web/#/login,https://$SUB_MASTODON.$HOMESERVER_DOMAIN/auth/sign_in,https://$SUB_MATRIX_ELEMENT_PUBLIC.$HOMESERVER_DOMAIN/#/login,https://$SUB_MATRIX_ELEMENT_PRIVATE.$HOMESERVER_DOMAIN/#/login,https://$SUB_MEALIE.$HOMESERVER_DOMAIN/login,https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN/login,https://$SUB_OPENLDAP_MANAGER.$HOMESERVER_DOMAIN/log_in/,https://$SUB_PEERTUBE.$HOMESERVER_DOMAIN/login,https://$SUB_ESPOCRM.$HOMESERVER_DOMAIN/,https://$SUB_PIXELFED.$HOMESERVER_DOMAIN/login,https://$SUB_MESHCENTRAL.$HOMESERVER_DOMAIN/,https://$SUB_KANBOARD.$HOMESERVER_DOMAIN/,https://$SUB_EASYAPPOINTMENTS.$HOMESERVER_DOMAIN/index.php/login,https://$SUB_OPENPROJECT_APP.$HOMESERVER_DOMAIN/login,https://$SUB_ZAMMAD_APP.$HOMESERVER_DOMAIN/#login,https://$SUB_ZULIP_APP.$HOMESERVER_DOMAIN/login/,https://$SUB_ZULIP_APP.$HOMESERVER_DOMAIN/accounts/login/,https://$SUB_DOLIBARR_APP.$HOMESERVER_DOMAIN/,https://$SUB_METABASE.$HOMESERVER_DOMAIN/auth/login,https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login,https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN/en/login\"" $HOMESERVER_ABBREV $vw_username $vw_password)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "LDAP Services - Email" "\"https://$SUB_PENPOT.$HOMESERVER_DOMAIN/#/auth/login,https://$SUB_PIXELFED.$HOMESERVER_DOMAIN/login,https://$SUB_JOPLIN_APP.$HOMESERVER_DOMAIN/login\"" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN $vw_password)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "Mailu" "https://$SUB_MAILU.$HOMESERVER_DOMAIN/sso/login" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN $vw_password)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "Twenty" "https://$SUB_TWENTY.$HOMESERVER_DOMAIN/" $HOMESERVER_ABBREV ${vw_username}@$HOMESERVER_DOMAIN $vw_password)"\n"
@@ -42997,6 +43356,9 @@ function emailFormattedCredentials()
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_MDCOLLAB_APP}-Admin" https://$SUB_MDCOLLAB_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $MDCOLLAB_ADMIN_USERNAME $MDCOLLAB_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_SECRETSANTA_APP}-Admin" https://$SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $SECRETSANTA_ADMIN_USERNAME $SECRETSANTA_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_CALDIY_APP}-Admin" https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/auth/login $HOMESERVER_ABBREV $CALDIY_ADMIN_EMAIL_ADDRESS $CALDIY_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_KIMAI_APP}-Admin" https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN/en/login $HOMESERVER_ABBREV $KIMAI_ADMIN_EMAIL_ADDRESS $KIMAI_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_CHATWOOT_APP}-Admin" https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN/app/login $HOMESERVER_ABBREV $CHATWOOT_ADMIN_EMAIL_ADDRESS $CHATWOOT_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_OPENDESIGN_APP}-Admin" https://$SUB_OPENDESIGN_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV open-design $OPENDESIGN_API_TOKEN)"\n"
 #ADD_NEW_FMT_CREDS_HERE
 
   # RelayServer
@@ -43758,6 +44120,15 @@ function getHeimdallOrderFromSub()
     "$SUB_ARTCRAFT_APP")
       order_num=215
       ;;
+    "$SUB_KIMAI_APP")
+      order_num=216
+      ;;
+    "$SUB_CHATWOOT_APP")
+      order_num=217
+      ;;
+    "$SUB_OPENDESIGN_APP")
+      order_num=218
+      ;;
 #ADD_NEW_HEIMDALL_ORDER_HERE
     "$SUB_ADGUARD.$INT_DOMAIN_PREFIX")
       order_num=900
@@ -43808,18 +44179,18 @@ function initServiceDefaults()
 {
 #INIT_SERVICE_DEFAULTS_BEGIN
   HSHQ_REQUIRED_STACKS=adguard,authelia,duplicati,heimdall,mailu,openldap,portainer,syncthing,ofelia,uptimekuma
-  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,caldiy,biblecr,artcraft
+  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
   DS_MEM_LOW=minimal
-  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
-  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft
+  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
+  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
+  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
+  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
+  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
+  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
+  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
+  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
+  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
+  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
 #INIT_SERVICE_DEFAULTS_END
   if [ "$IS_HSHQ_DEV_TEST" = "true" ]; then
     HSHQ_OPTIONAL_STACKS=${HSHQ_OPTIONAL_STACKS},surfsense,ente,comfyui,perplexica,morphic,skyvern,openrag,openskills,sillytavern,suitecrm,secretsanta
@@ -44412,6 +44783,12 @@ function getScriptImageByContainerName()
       ;;
     "penpot-exporter")
       container_image=$IMG_PENPOT_EXPORTER
+      ;;
+    "penpot-admin")
+      container_image=$IMG_PENPOT_ADMIN
+      ;;
+    "penpot-mcp")
+      container_image=$IMG_PENPOT_MCP
       ;;
     "espocrm-db")
       container_image=mirror.gcr.io/mariadb:10.7.3
@@ -45487,6 +45864,9 @@ function getScriptImageByContainerName()
     "opencode-playwright-mcp")
       container_image=$IMG_OPENCODE_PLAYWRIGHT
       ;;
+    "opencode-mcp")
+      container_image=$IMG_OPENCODE_MCP
+      ;;
     "openskills-app")
       container_image=$IMG_OPENSKILLS_APP
       ;;
@@ -45693,6 +46073,36 @@ function getScriptImageByContainerName()
       ;;
     "artcraft-mcp")
       container_image=$IMG_ARTCRAFT_MCP
+      ;;
+    "kimai-db")
+      container_image=mirror.gcr.io/mariadb:12.0.2-ubi10
+      ;;
+    "kimai-app")
+      container_image=$IMG_KIMAI_APP
+      ;;
+    "kimai-mcp")
+      container_image=$IMG_KIMAI_MCP
+      ;;
+    "kimai-redis")
+      container_image=mirror.gcr.io/valkey/valkey:alpine3.23
+      ;;
+    "chatwoot-db")
+      container_image=mirror.gcr.io/pgvector/pgvector:pg17
+      ;;
+    "chatwoot-app")
+      container_image=$IMG_CHATWOOT_APP
+      ;;
+    "chatwoot-redis")
+      container_image=mirror.gcr.io/valkey/valkey:alpine3.23
+      ;;
+    "chatwoot-mcp")
+      container_image=$IMG_CHATWOOT_MCP
+      ;;
+    "opendesign-app")
+      container_image=$IMG_OPENDESIGN_APP
+      ;;
+    "opendesign-mcp")
+      container_image=$IMG_OPENDESIGN_MCP
       ;;
 #ADD_NEW_SCRIPT_IMG_BY_NAME_HERE
     *)
@@ -45936,6 +46346,9 @@ function checkAddAllNewSvcs()
   checkAddVarsToServiceConfig "LibreChat" "LIBRECHAT_MONGODB_READONLYUSER=,LIBRECHAT_MONGODB_READONLYUSER_PASSWORD=" $CONFIG_FILE false
   checkAddServiceToConfig "BibleCR" "BIBLECR_INIT_ENV=false,BIBLECR_API_KEY=" $CONFIG_FILE false
   checkAddServiceToConfig "ArtCraft" "ARTCRAFT_INIT_ENV=false" $CONFIG_FILE false
+  checkAddServiceToConfig "Kimai" "KIMAI_INIT_ENV=false,KIMAI_ADMIN_USERNAME=,KIMAI_ADMIN_EMAIL_ADDRESS=,KIMAI_ADMIN_PASSWORD=,KIMAI_DATABASE_NAME=,KIMAI_DATABASE_ROOT_PASSWORD=,KIMAI_DATABASE_USER=,KIMAI_DATABASE_USER_PASSWORD=,KIMAI_DATABASE_READONLYUSER=,KIMAI_DATABASE_READONLYUSER_PASSWORD=,KIMAI_REDIS_PASSWORD=,KIMAI_APP_SECRET=,KIMAI_ADMIN_API_KEY=" $CONFIG_FILE false
+  checkAddServiceToConfig "Chatwoot" "CHATWOOT_INIT_ENV=false,CHATWOOT_ADMIN_USERNAME=,CHATWOOT_ADMIN_EMAIL_ADDRESS=,CHATWOOT_ADMIN_PASSWORD=,CHATWOOT_DATABASE_NAME=,CHATWOOT_DATABASE_USER=,CHATWOOT_DATABASE_USER_PASSWORD=,CHATWOOT_DATABASE_READONLYUSER=,CHATWOOT_DATABASE_READONLYUSER_PASSWORD=,CHATWOOT_REDIS_PASSWORD=,CHATWOOT_SECRET_KEY_BASE=,CHATWOOT_ADMIN_API_KEY=" $CONFIG_FILE false
+  checkAddServiceToConfig "OpenDesign" "OPENDESIGN_INIT_ENV=false,OPENDESIGN_API_TOKEN=,OPENDESIGN_MCP_READONLY_KEY=,OPENDESIGN_MCP_SAFEWRITE_KEY=,OPENDESIGN_MCP_ALL_KEY=" $CONFIG_FILE false
 #ADD_NEW_ADD_SVC_CONFIG_HERE
   checkAddVarsToServiceConfig "Mailu" "MAILU_API_TOKEN=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "PhotoPrism" "PHOTOPRISM_INIT_ENV=false" $CONFIG_FILE false
@@ -76648,6 +77061,14 @@ function installPenpot()
   if [ $? -ne 0 ]; then
     return 1
   fi
+  pullImage $(getScriptImageByContainerName penpot-admin)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  pullImage $(getScriptImageByContainerName penpot-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
   pullImage $IMG_TOMCAT
   if [ $? -ne 0 ]; then
     return 1
@@ -76673,6 +77094,7 @@ function installPenpot()
     return $retval
   fi
   sleep 3
+  addMCPServerLiteLLM "penpot" "pen" "http://penpot-frontend:8080/mcp/stream" http none ""
   addReadOnlyUserToDatabase Penpot postgres penpot-db $PENPOT_DATABASE_NAME $PENPOT_DATABASE_USER $PENPOT_DATABASE_USER_PASSWORD $HSHQ_STACKS_DIR/penpot/dbexport $PENPOT_DATABASE_READONLYUSER $PENPOT_DATABASE_READONLYUSER_PASSWORD
   if ! [ "$PENPOT_INIT_ENV" = "true" ]; then
     sendEmail -s "Penpot Login Info" -b "Penpot has been installed. It has been configured and integrated with LDAP. However, you must use the email address of the LDAP user rather than the username. The password is the LDAP user's password. Here are the credentials for the LDAP Admin user: \n\nEmail: $EMAIL_ADMIN_EMAIL_ADDRESS\nPassword: $LDAP_ADMIN_USER_PASSWORD\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
@@ -76755,6 +77177,7 @@ services:
     networks:
       - int-penpot-net
       - dock-ext-net
+      - dock-aipriv-net
     volumes:
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
@@ -76799,6 +77222,21 @@ services:
     environment:
       - PENPOT_PUBLIC_URI=http://penpot-frontend
 
+  penpot-admin:
+    image: $(getScriptImageByContainerName penpot-admin)
+    container_name: penpot-admin
+    hostname: penpot-admin
+    restart: unless-stopped
+    env_file: stack.env
+    depends_on:
+      - penpot-db
+    networks:
+      - int-penpot-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
   penpot-redis:
     image: $(getScriptImageByContainerName penpot-redis)
     container_name: penpot-redis
@@ -76811,6 +77249,19 @@ services:
       --appendonly no
     networks:
       - int-penpot-net
+
+  penpot-mcp:
+    image: $(getScriptImageByContainerName penpot-mcp)
+    container_name: penpot-mcp
+    hostname: penpot-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    networks:
+      - int-penpot-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
 
 volumes:
   v-penpot-db:
@@ -76842,17 +77293,20 @@ networks:
   dock-ext-net:
     name: dock-ext
     external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
   int-penpot-net:
     driver: bridge
     internal: true
     ipam:
       driver: default
 EOFPI
-
   cat <<EOFPI > $HOME/penpot.env
 TZ=\${PORTAINER_TZ}
-PENPOT_FLAGS=enable-webhooks enable-smtp enable-prepl-server enable-login-with-ldap enable-backend-api-doc disable-login-with-password disable-onboarding
+PENPOT_FLAGS=enable-webhooks enable-smtp enable-prepl-server enable-login-with-ldap enable-backend-api-doc disable-login-with-password disable-onboarding enable-mcp
 PENPOT_PUBLIC_URI=https://$SUB_PENPOT.$HOMESERVER_DOMAIN
+PENPOT_INTERNAL_URI=http://penpot-frontend:8080
 PENPOT_TELEMETRY_ENABLED=false
 PENPOT_SECRET_KEY=$PENPOT_SECRET_KEY
 PENPOT_SMTP_DEFAULT_FROM=Penpot $(getAdminEmailName) <$EMAIL_ADMIN_EMAIL_ADDRESS>
@@ -76882,8 +77336,10 @@ PENPOT_LDAP_ATTRS_USERNAME=uid
 PENPOT_LDAP_ATTRS_EMAIL=mail
 PENPOT_LDAP_ATTRS_FULLNAME=cn
 PENPOT_LDAP_ATTRS_PHOTO=jpegPhoto
+PENPOT_HTTP_SERVER_MAX_BODY_SIZE=367001600
+PENPOT_ADMIN_CONSOLE_URI=http://penpot-admin:3000
+PENPOT_MCP_BACKEND_URI=http://penpot-backend:6060
 EOFPI
-
 }
 
 function performUpdatePenpot()
@@ -76927,13 +77383,27 @@ function performUpdatePenpot()
       image_update_map[4]="mirror.gcr.io/redis:8.2.0-bookworm,mirror.gcr.io/redis:8.4.0-bookworm"
     ;;
     4)
-      newVer=v4
+      newVer=v5
       curImageList=mirror.gcr.io/postgres:15.0-bullseye,mirror.gcr.io/penpotapp/backend:2.11.1,mirror.gcr.io/penpotapp/frontend:2.11.1,mirror.gcr.io/penpotapp/exporter:2.11.1,mirror.gcr.io/redis:8.4.0-bookworm
       image_update_map[0]="mirror.gcr.io/postgres:15.0-bullseye,mirror.gcr.io/postgres:15.0-bullseye"
-      image_update_map[1]="mirror.gcr.io/penpotapp/backend:2.11.1,mirror.gcr.io/penpotapp/backend:2.11.1"
-      image_update_map[2]="mirror.gcr.io/penpotapp/frontend:2.11.1,mirror.gcr.io/penpotapp/frontend:2.11.1"
-      image_update_map[3]="mirror.gcr.io/penpotapp/exporter:2.11.1,mirror.gcr.io/penpotapp/exporter:2.11.1"
-      image_update_map[4]="mirror.gcr.io/redis:8.4.0-bookworm,mirror.gcr.io/redis:8.4.0-bookworm"
+      image_update_map[1]="mirror.gcr.io/penpotapp/backend:2.11.1,mirror.gcr.io/penpotapp/backend:2.20.0"
+      image_update_map[2]="mirror.gcr.io/penpotapp/frontend:2.11.1,mirror.gcr.io/penpotapp/frontend:2.20.0"
+      image_update_map[3]="mirror.gcr.io/penpotapp/exporter:2.11.1,mirror.gcr.io/penpotapp/exporter:2.20.0"
+      image_update_map[4]="mirror.gcr.io/redis:8.4.0-bookworm,mirror.gcr.io/valkey/valkey:alpine3.23"
+      upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing true mfPenpotV5Update
+      perform_update_report="${perform_update_report}$stack_upgrade_report"
+      return
+    ;;
+    5)
+      newVer=v5
+      curImageList=mirror.gcr.io/postgres:15.0-bullseye,mirror.gcr.io/penpotapp/backend:2.20.0,mirror.gcr.io/penpotapp/frontend:2.20.0,mirror.gcr.io/penpotapp/exporter:2.20.0,mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/penpotapp/admin-console:2.20.0,mirror.gcr.io/penpotapp/mcp:2.20.0
+      image_update_map[0]="mirror.gcr.io/postgres:15.0-bullseye,mirror.gcr.io/postgres:15.0-bullseye"
+      image_update_map[1]="mirror.gcr.io/penpotapp/backend:2.20.0,mirror.gcr.io/penpotapp/backend:2.20.0"
+      image_update_map[2]="mirror.gcr.io/penpotapp/frontend:2.20.0,mirror.gcr.io/penpotapp/frontend:2.20.0"
+      image_update_map[3]="mirror.gcr.io/penpotapp/exporter:2.20.0,mirror.gcr.io/penpotapp/exporter:2.20.0"
+      image_update_map[4]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
+      image_update_map[5]="mirror.gcr.io/penpotapp/admin-console:2.20.0,mirror.gcr.io/penpotapp/admin-console:2.20.0"
+      image_update_map[6]="mirror.gcr.io/penpotapp/mcp:2.20.0,mirror.gcr.io/penpotapp/mcp:2.20.0"
     ;;
     *)
       is_upgrade_error=true
@@ -76970,6 +77440,232 @@ function mfPenpotFixRedisCompose()
 {
   replaceRedisBlock penpot penpot-redis mirror.gcr.io/redis:8.2.0-bookworm true
   sudo rm -fr $HSHQ_NONBACKUP_DIR/penpot/redis/*
+}
+
+function mfPenpotV5Update()
+{
+  pullImage $(getScriptImageByContainerName penpot-admin)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  pullImage $(getScriptImageByContainerName penpot-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  cat <<EOFPI > $HOME/penpot-compose.yml
+$STACK_VERSION_PREFIX penpot v5
+
+services:
+  penpot-db:
+    image: mirror.gcr.io/postgres:15.0-bullseye
+    container_name: penpot-db
+    hostname: penpot-db
+    user: "\${PORTAINER_UID}:\${PORTAINER_GID}"
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 256mb
+    networks:
+      - int-penpot-net
+      - dock-dbs-net
+    volumes:
+      - \${PORTAINER_HSHQ_STACKS_DIR}/penpot/db:/var/lib/postgresql/data
+      - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/penpot/dbexport:/dbexport
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.penpot-hourly-db.schedule=@every 1h"
+      - "ofelia.job-exec.penpot-hourly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.penpot-hourly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.penpot-hourly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.penpot-hourly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.penpot-hourly-db.email-from=Penpot Hourly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.penpot-hourly-db.mail-only-on-error=true"
+      - "ofelia.job-exec.penpot-monthly-db.schedule=0 0 8 1 * *"
+      - "ofelia.job-exec.penpot-monthly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.penpot-monthly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.penpot-monthly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.penpot-monthly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.penpot-monthly-db.email-from=Penpot Monthly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.penpot-monthly-db.mail-only-on-error=false"
+
+  penpot-frontend:
+    image: mirror.gcr.io/penpotapp/frontend:2.20.0
+    container_name: penpot-frontend
+    hostname: penpot-frontend
+    restart: unless-stopped
+    env_file: stack.env
+    depends_on:
+      - penpot-backend
+      - penpot-exporter
+    networks:
+      - int-penpot-net
+      - dock-ext-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-penpot-assets:/opt/data/assets
+
+  penpot-backend:
+    image: mirror.gcr.io/penpotapp/backend:2.20.0
+    container_name: penpot-backend
+    hostname: penpot-backend
+    restart: unless-stopped
+    env_file: stack.env
+    depends_on:
+      - penpot-db
+      - penpot-redis
+    networks:
+      - int-penpot-net
+      - dock-ldap-net
+      - dock-internalmail-net
+      - dock-ext-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/penpot/ssl/cacerts:/opt/jdk/lib/security/cacerts:ro
+      - v-penpot-assets:/opt/data/assets
+
+  penpot-exporter:
+    image: mirror.gcr.io/penpotapp/exporter:2.20.0
+    container_name: penpot-exporter
+    hostname: penpot-exporter
+    restart: unless-stopped
+    env_file: stack.env
+    depends_on:
+      - penpot-db
+    networks:
+      - int-penpot-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+    environment:
+      - PENPOT_PUBLIC_URI=http://penpot-frontend
+
+  penpot-admin:
+    image: mirror.gcr.io/penpotapp/admin-console:2.20.0
+    container_name: penpot-admin
+    hostname: penpot-admin
+    restart: unless-stopped
+    env_file: stack.env
+    depends_on:
+      - penpot-db
+    networks:
+      - int-penpot-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  penpot-redis:
+    image: mirror.gcr.io/valkey/valkey:alpine3.23
+    container_name: penpot-redis
+    hostname: penpot-redis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: redis-server
+      --requirepass $PENPOT_REDIS_PASSWORD
+      --appendonly no
+    networks:
+      - int-penpot-net
+
+  penpot-mcp:
+    image: mirror.gcr.io/penpotapp/mcp:2.20.0
+    container_name: penpot-mcp
+    hostname: penpot-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    networks:
+      - int-penpot-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+volumes:
+  v-penpot-db:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/penpot/db
+  v-penpot-assets:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/penpot/assets
+
+networks:
+  dock-proxy-net:
+    name: dock-proxy
+    external: true
+  dock-dbs-net:
+    name: dock-dbs
+    external: true
+  dock-ldap-net:
+    name: dock-ldap
+    external: true
+  dock-internalmail-net:
+    name: dock-internalmail
+    external: true
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-penpot-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+EOFPI
+  cat <<EOFPI > $HOME/penpot.env
+TZ=\${PORTAINER_TZ}
+PENPOT_FLAGS=enable-webhooks enable-smtp enable-prepl-server enable-login-with-ldap enable-backend-api-doc disable-login-with-password disable-onboarding enable-mcp
+PENPOT_PUBLIC_URI=https://$SUB_PENPOT.$HOMESERVER_DOMAIN
+PENPOT_INTERNAL_URI=http://penpot-frontend:8080
+PENPOT_TELEMETRY_ENABLED=false
+PENPOT_SECRET_KEY=$PENPOT_SECRET_KEY
+PENPOT_SMTP_DEFAULT_FROM=Penpot $(getAdminEmailName) <$EMAIL_ADMIN_EMAIL_ADDRESS>
+PENPOT_SMTP_DEFAULT_REPLY_TO=$EMAIL_ADMIN_EMAIL_ADDRESS
+PENPOT_SMTP_HOST=$SMTP_HOSTNAME
+PENPOT_SMTP_PORT=$SMTP_HOSTPORT
+PENPOT_SMTP_TLS=true
+PENPOT_ASSETS_STORAGE_BACKEND=assets-fs
+PENPOT_STORAGE_ASSETS_FS_DIRECTORY=/opt/data/assets
+PENPOT_DATABASE_URI=postgresql://penpot-db/$PENPOT_DATABASE_NAME
+PENPOT_DATABASE_USERNAME=$PENPOT_DATABASE_USER
+PENPOT_DATABASE_PASSWORD=$PENPOT_DATABASE_USER_PASSWORD
+PENPOT_REDIS_URI=redis://:$PENPOT_REDIS_PASSWORD@penpot-redis:6379/0
+POSTGRES_DB=$PENPOT_DATABASE_NAME
+POSTGRES_USER=$PENPOT_DATABASE_USER
+POSTGRES_PASSWORD=$PENPOT_DATABASE_USER_PASSWORD
+POSTGRES_INITDB_ARGS=--data-checksums
+PENPOT_LDAP_HOST=ldapserver
+PENPOT_LDAP_PORT=389
+PENPOT_LDAP_SSL=false
+PENPOT_LDAP_STARTTLS=true
+PENPOT_LDAP_BASE_DN=ou=people,$LDAP_BASE_DN
+PENPOT_LDAP_BIND_DN=$LDAP_READONLY_USER_BIND_DN
+PENPOT_LDAP_BIND_PASSWORD=$LDAP_READONLY_USER_PASSWORD
+PENPOT_LDAP_USER_QUERY=(&(|(uid=:username)(mail=:username))(memberOf=cn=$LDAP_PRIMARY_USER_GROUP_NAME,ou=groups,$LDAP_BASE_DN))
+PENPOT_LDAP_ATTRS_USERNAME=uid
+PENPOT_LDAP_ATTRS_EMAIL=mail
+PENPOT_LDAP_ATTRS_FULLNAME=cn
+PENPOT_LDAP_ATTRS_PHOTO=jpegPhoto
+PENPOT_HTTP_SERVER_MAX_BODY_SIZE=367001600
+PENPOT_ADMIN_CONSOLE_URI=http://penpot-admin:3000
+PENPOT_MCP_BACKEND_URI=http://penpot-backend:6060
+EOFPI
+  addMCPServerLiteLLM "penpot" "pen" "http://penpot-frontend:8080/mcp/stream" http none ""
 }
 
 # EspoCRM
@@ -106717,6 +107413,8 @@ function outputDBsList()
 "mdCollab" postgres mdcollab-db $MDCOLLAB_DATABASE_NAME $MDCOLLAB_DATABASE_READONLYUSER $MDCOLLAB_DATABASE_READONLYUSER_PASSWORD
 "SecretSanta" postgres secretsanta-db $SECRETSANTA_DATABASE_NAME $SECRETSANTA_DATABASE_READONLYUSER $SECRETSANTA_DATABASE_READONLYUSER_PASSWORD
 "CalDiy" postgres caldiy-db $CALDIY_DATABASE_NAME $CALDIY_DATABASE_READONLYUSER $CALDIY_DATABASE_READONLYUSER_PASSWORD
+"Kimai" mysql kimai-db $KIMAI_DATABASE_NAME $KIMAI_DATABASE_READONLYUSER $KIMAI_DATABASE_READONLYUSER_PASSWORD
+"Chatwoot" postgres chatwoot-db $CHATWOOT_DATABASE_NAME $CHATWOOT_DATABASE_READONLYUSER $CHATWOOT_DATABASE_READONLYUSER_PASSWORD
 #ADD_NEW_AISTACK_DB_IMPORT_HERE
 EOFAS
 }
@@ -116559,7 +117257,7 @@ function addMCPServersToLiteLLM()
   return
 }
 
-function addMCPServerLiteLLM()
+function old_addMCPServerLiteLLM()
 {
   set +e
   docker ps | grep -q litellm-proxy
@@ -116664,6 +117362,224 @@ function addMCPServerLiteLLM()
     return
   fi
   echo
+}
+
+function addMCPServerLiteLLM()
+{
+  set +e
+  docker ps | grep -q litellm-proxy
+  if [ $? -ne 0 ]; then
+    return 0
+  fi
+  local mcp_name="$1"
+  local mcp_alias="$2"
+  local mcp_url="$3"
+  local mcp_type="$4"
+  local mcp_auth="$5"
+  local mcp_key="$6"
+  local nl=$'\n'
+  local out
+  local http_code
+  local http_body
+  local server_json
+  local server_id
+  local existing_info
+  local new_info
+  local payload
+  local key_info
+  local current_servers
+  local key_perms
+  local team_id
+  local updated_servers
+  local new_key_perms
+  local update_body
+  local team_obj
+  local team_servers
+  local team_perms
+  local new_team_perms
+  local new_team_servers
+  local team_update
+  local tools_json
+  local tool_count
+  # 1) Exact lookup by server_name/alias
+  out=$(curl -sS -X GET "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/v1/mcp/server" \
+    -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+    -w '\n%{http_code}')
+  http_code="${out##*$nl}"
+  http_body="${out%$nl*}"
+  if [ "$http_code" != "200" ]; then
+    echo "Could not list MCP servers (HTTP $http_code): $http_body"
+    return 1
+  fi
+  server_json=$(printf '%s' "$http_body" | jq -c \
+    --arg n "$mcp_name" \
+    --arg a "$mcp_alias" \
+    '[.[] | select(.server_name == $n or .alias == $a or .server_name == $a or .alias == $n)] | first // empty')
+
+  # 2) Create unrestricted, or repair an existing restricted registration
+  if [ -n "$server_json" ]; then
+    server_id=$(printf '%s' "$server_json" | jq -r '.server_id')
+    existing_info=$(printf '%s' "$server_json" | jq -c \
+      '(.mcp_info // {}) | if type == "string" then (fromjson? // {}) elif type == "object" then . else {} end')
+    new_info=$(printf '%s' "$existing_info" | jq -c '. + {tool_allowlist_enforced: false}')
+    payload=$(jq -cn \
+      --arg id "$server_id" \
+      --argjson info "$new_info" \
+      '{server_id: $id, allowed_tools: [], mcp_info: $info}')
+    out=$(curl -sS -X PUT "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/v1/mcp/server" \
+      -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+      -H "Content-Type: application/json" \
+      --data-binary "$payload" \
+      -w '\n%{http_code}')
+    http_code="${out##*$nl}"
+    http_body="${out%$nl*}"
+    if [ "$http_code" != "200" ] && [ "$http_code" != "202" ]; then
+      echo "Could not clear the tool allowlist on $mcp_name (HTTP $http_code): $http_body"
+      return 1
+    fi
+  else
+    if [ "$mcp_auth" = "none" ]; then
+      payload=$(jq -cn \
+        --arg n "$mcp_name" \
+        --arg a "$mcp_alias" \
+        --arg u "$mcp_url" \
+        --arg t "$mcp_type" \
+        --arg at "$mcp_auth" \
+        '{server_name: $n, alias: $a, url: $u, transport: $t, auth_type: $at,
+          allowed_tools: [], mcp_info: {tool_allowlist_enforced: false}}')
+    else
+      payload=$(jq -cn \
+        --arg n "$mcp_name" \
+        --arg a "$mcp_alias" \
+        --arg u "$mcp_url" \
+        --arg t "$mcp_type" \
+        --arg at "$mcp_auth" \
+        --arg k "$mcp_key" \
+        '{server_name: $n, alias: $a, url: $u, transport: $t, auth_type: $at,
+          allowed_tools: [], mcp_info: {tool_allowlist_enforced: false},
+          credentials: {auth_value: $k}}')
+    fi
+    out=$(curl -sS -X POST "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/v1/mcp/server" \
+      -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+      -H "Content-Type: application/json" \
+      --data-binary "$payload" \
+      -w '\n%{http_code}')
+    http_code="${out##*$nl}"
+    http_body="${out%$nl*}"
+    if [ "$http_code" != "200" ] && [ "$http_code" != "201" ]; then
+      echo "Could not add $mcp_name (HTTP $http_code): $http_body"
+      return 1
+    fi
+    server_id=$(printf '%s' "$http_body" | jq -r '.server_id // empty')
+    if [ -z "$server_id" ]; then
+      out=$(curl -sS -X GET "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/v1/mcp/server" \
+        -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+        -w '\n%{http_code}')
+      http_code="${out##*$nl}"
+      http_body="${out%$nl*}"
+      server_id=$(printf '%s' "$http_body" | jq -r \
+        --arg n "$mcp_name" \
+        --arg a "$mcp_alias" \
+        '.[] | select(.server_name == $n or .alias == $a) | .server_id' | head -n1)
+    fi
+  fi
+  if [ -z "$server_id" ]; then
+    echo "Could not determine server_id for $mcp_name"
+    return 1
+  fi
+  # 3) Read key (servers, tool permissions, team)
+  out=$(curl -sS -G "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/key/info" \
+    --data-urlencode "key=$LITELLM_AUTH_KEY" \
+    -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+    -w '\n%{http_code}')
+  http_code="${out##*$nl}"
+  http_body="${out%$nl*}"
+  if [ "$http_code" != "200" ]; then
+    echo "Could not read key info (HTTP $http_code): $http_body"
+    return 1
+  fi
+  key_info=$(printf '%s' "$http_body" | jq -c '.info // .')
+  current_servers=$(printf '%s' "$key_info" | jq -c \
+    '(.object_permission.mcp_servers // []) | if type == "array" then . else [] end')
+  key_perms=$(printf '%s' "$key_info" | jq -Sc \
+    '(.object_permission.mcp_tool_permissions // {})
+     | if type == "string" then (fromjson? // {}) elif type == "object" then . else {} end')
+  team_id=$(printf '%s' "$key_info" | jq -r '.team_id // empty')
+  # 4) Team: must allow the server, and team tool perms for it become ["*"]
+  if [ -n "$team_id" ]; then
+    out=$(curl -sS -G "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/team/info" \
+      --data-urlencode "team_id=$team_id" \
+      -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+      -w '\n%{http_code}')
+    http_code="${out##*$nl}"
+    http_body="${out%$nl*}"
+    if [ "$http_code" = "200" ]; then
+      team_obj=$(printf '%s' "$http_body" | jq -c '.team_info // .')
+      team_servers=$(printf '%s' "$team_obj" | jq -c \
+        '(.object_permission.mcp_servers // []) | if type == "array" then . else [] end | unique')
+      team_perms=$(printf '%s' "$team_obj" | jq -Sc \
+        '(.object_permission.mcp_tool_permissions // {})
+         | if type == "string" then (fromjson? // {}) elif type == "object" then . else {} end')
+      new_team_perms=$(printf '%s' "$team_perms" | jq -Sc \
+        --arg id "$server_id" \
+        --arg a "$mcp_alias" \
+        'del(.[$id], .[$a]) | .[$id] = ["*"]')
+      new_team_servers=$(printf '%s' "$team_servers" | jq -c \
+        --arg id "$server_id" \
+        --arg a "$mcp_alias" \
+        'if length == 0 or index($id) != null or ($a != "" and index($a) != null)
+         then . else (. + [$id] | unique) end')
+      if [ "$new_team_perms" != "$team_perms" ] || [ "$new_team_servers" != "$team_servers" ]; then
+        team_update=$(jq -cn \
+          --arg t "$team_id" \
+          --argjson s "$new_team_servers" \
+          --argjson p "$new_team_perms" \
+          '{team_id: $t, object_permission: {mcp_servers: $s, mcp_tool_permissions: $p}}')
+        out=$(curl -sS -X POST "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/team/update" \
+          -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+          -H "Content-Type: application/json" \
+          --data-binary "$team_update" \
+          -w '\n%{http_code}')
+        http_code="${out##*$nl}"
+        http_body="${out%$nl*}"
+        if [ "$http_code" != "200" ]; then
+          echo "Warning: could not update team $team_id (HTTP $http_code): $http_body"
+        fi
+      fi
+    fi
+  fi
+  # 5) Key: grant server, and store ["*"] = all current + future tools
+  updated_servers=$(printf '%s' "$current_servers" | jq -c \
+    --arg id "$server_id" \
+    '. + [$id] | unique')
+  new_key_perms=$(printf '%s' "$key_perms" | jq -Sc \
+    --arg id "$server_id" \
+    --arg a "$mcp_alias" \
+    'del(.[$id], .[$a]) | .[$id] = ["*"]')
+  update_body=$(jq -cn \
+    --arg k "$LITELLM_AUTH_KEY" \
+    --argjson s "$updated_servers" \
+    --argjson p "$new_key_perms" \
+    '{key: $k, object_permission: {mcp_servers: $s, mcp_tool_permissions: $p}}')
+  out=$(curl -sS -X POST "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/key/update" \
+    -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+    -H "Content-Type: application/json" \
+    --data-binary "$update_body" \
+    -w '\n%{http_code}')
+  http_code="${out##*$nl}"
+  http_body="${out%$nl*}"
+  if [ "$http_code" != "200" ]; then
+    echo "Could not update the key (HTTP $http_code): $http_body"
+    return 1
+  fi
+  # 6) Verify with the virtual key
+  tools_json=$(curl -sS "https://$SUB_LITELLM_APP.$HOMESERVER_DOMAIN/mcp-rest/tools/list" \
+    -H "Authorization: Bearer $LITELLM_AUTH_KEY")
+  tool_count=$(printf '%s' "$tools_json" | jq -r '(.tools // []) | length' 2>/dev/null)
+  echo "MCP server $mcp_name ($server_id) granted with [\"*\"]; key sees ${tool_count:-unknown} tools."
+  if [ "${tool_count:-0}" = "0" ]; then
+    echo "Warning: key sees 0 tools. Check org/user/agent/guardrails or server connect errors."
+  fi
 }
 
 # Langfuse
@@ -118680,6 +119596,10 @@ function installOpenCode()
   if [ $? -ne 0 ]; then
     return 1
   fi
+  pullImage $(getScriptImageByContainerName opencode-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
   set -e
   mkdir $HSHQ_STACKS_DIR/opencode
   mkdir $HSHQ_STACKS_DIR/opencode/config
@@ -118708,6 +119628,7 @@ function installOpenCode()
   sudo rm -f $HSHQ_STACKS_DIR/opencode/share/code-server/User/settings.json
   sudo mv $HSHQ_STACKS_DIR/opencode/settings.json $HSHQ_STACKS_DIR/opencode/share/code-server/User/settings.json
   startStopStack opencode start
+  addMCPServerLiteLLM "opencode" "oco" "http://opencode-mcp:80/mcp" http none ""
   if [ -z "$FMLNAME_OPENCODE_APP" ]; then
     set +e
     echo "ERROR: Formal name is empty, returning..."
@@ -118812,6 +119733,22 @@ services:
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
 
+  opencode-mcp:
+    image: $(getScriptImageByContainerName opencode-mcp)
+    container_name: opencode-mcp
+    hostname: opencode-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-opencode-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
 networks:
   dock-ext-net:
     name: dock-ext
@@ -118838,6 +119775,10 @@ CODE_SERVER_PASSWORD=$OPENCODE_CODESERVER_PASSWORD
 GITHUB_TOKEN=
 GH_TOKEN=
 LITELLM_AUTH_KEY=$LITELLM_AUTH_KEY
+OPENCODE_BASE_URL=http://opencode-app:4096
+MCP_SERVER_PORT=80
+ALLOW_ALL_AGGREGATE=false
+IS_STATEFUL=false
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/opencode/config/mise/config.toml
 # Mise tool configuration for opencode-docker
@@ -119058,10 +119999,25 @@ function performUpdateOpenCode()
       image_update_map[1]="mcr.microsoft.com/playwright/mcp:v0.0.70,mcr.microsoft.com/playwright/mcp:v0.0.70"
     ;;
     2)
-      newVer=v2
+      newVer=v3
       curImageList=ghcr.io/homeserverhq/opencode-docker:v3.1.0,mcr.microsoft.com/playwright/mcp:v0.0.70
       image_update_map[0]="ghcr.io/homeserverhq/opencode-docker:v3.1.0,ghcr.io/homeserverhq/opencode-docker:v3.1.0"
       image_update_map[1]="mcr.microsoft.com/playwright/mcp:v0.0.70,mcr.microsoft.com/playwright/mcp:v0.0.70"
+      pullImage $(getScriptImageByContainerName opencode-mcp)
+      if [ $? -ne 0 ]; then
+        echo "ERROR: There was a problem downloading the opencode-mcp image."
+        return 1
+      fi
+      upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing true mfUpdateOpenCodeV3
+      perform_update_report="${perform_update_report}$stack_upgrade_report"
+      return
+    ;;
+    3)
+      newVer=v3
+      curImageList=ghcr.io/homeserverhq/opencode-docker:v3.1.0,mcr.microsoft.com/playwright/mcp:v0.0.70,ghcr.io/homeserverhq/opencode-mcp:v1.0
+      image_update_map[0]="ghcr.io/homeserverhq/opencode-docker:v3.1.0,ghcr.io/homeserverhq/opencode-docker:v3.1.0"
+      image_update_map[1]="mcr.microsoft.com/playwright/mcp:v0.0.70,mcr.microsoft.com/playwright/mcp:v0.0.70"
+      image_update_map[2]="ghcr.io/homeserverhq/opencode-mcp:v1.0,ghcr.io/homeserverhq/opencode-mcp:v1.0"
     ;;
     *)
       is_upgrade_error=true
@@ -119071,6 +120027,115 @@ function performUpdateOpenCode()
   esac
   upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
   perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+function mfUpdateOpenCodeV3()
+{
+  addMCPServerLiteLLM "opencode" "oco" "http://opencode-mcp:80/mcp" http none ""
+  cat <<EOFMT > $HOME/opencode-compose.yml
+$STACK_VERSION_PREFIX opencode v3
+
+services:
+  opencode-app:
+    image: ghcr.io/homeserverhq/opencode-docker:v3.1.0
+    container_name: opencode-app
+    hostname: opencode-app
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-opencode-net
+      - dock-ext-net
+      - dock-aipriv-net
+    deploy:
+      resources:
+        limits:
+          memory: 8G
+    # Uncomment the docker.sock line below to grant your
+    # opencode agent access to the docker daemon. But do
+    # this with caution as it grants the agent access to
+    # pretty much everything, i.e. secrets, passwords, etc.
+    # Useful, but very dangerous too. Proceed with caution.
+    volumes:
+      #- /var/run/docker.sock:/var/run/docker.sock
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/shared/repos:/repos
+      - \${PORTAINER_HSHQ_STACKS_DIR}/opencode/share:/home/opencode/.local/share
+      - \${PORTAINER_HSHQ_STACKS_DIR}/opencode/agents:/home/opencode/.agents
+      - \${PORTAINER_HSHQ_STACKS_DIR}/opencode/config:/home/opencode/.config
+
+  opencode-playwright-mcp:
+    image: mcr.microsoft.com/playwright/mcp:v0.0.70
+    container_name: opencode-playwright-mcp
+    hostname: opencode-playwright-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-opencode-net
+      - dock-ext-net
+    command: [
+      "--port", "8931",
+      "--host", "0.0.0.0",
+      "--allowed-hosts", "*"
+    ]
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  opencode-mcp:
+    image: ghcr.io/homeserverhq/opencode-mcp:v1.0
+    container_name: opencode-mcp
+    hostname: opencode-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-opencode-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+networks:
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-opencode-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+
+EOFMT
+  cat <<EOFMT > $HOME/opencode.env
+TZ=\${PORTAINER_TZ}
+PUID=\${PORTAINER_UID}
+PGID=$(getent group docker | cut -d: -f3)
+OPENCODE_SERVER_USERNAME=$OPENCODE_ADMIN_USERNAME
+OPENCODE_SERVER_PASSWORD=$OPENCODE_ADMIN_PASSWORD
+OPENCODE_PORT=4096
+CODE_SERVER_PORT=8080
+CODE_SERVER_PASSWORD=$OPENCODE_CODESERVER_PASSWORD
+GITHUB_TOKEN=
+GH_TOKEN=
+LITELLM_AUTH_KEY=$LITELLM_AUTH_KEY
+OPENCODE_BASE_URL=http://opencode-app:4096
+MCP_SERVER_PORT=80
+ALLOW_ALL_AGGREGATE=false
+IS_STATEFUL=false
+EOFMT
 }
 
 # OpenSkills
@@ -119605,6 +120670,7 @@ services:
     hostname: hermes-agent-gateway
     restart: unless-stopped
     env_file: stack.env
+    init: true
     security_opt:
       - no-new-privileges:true
     command: ["gateway", "run"]
@@ -119633,6 +120699,7 @@ services:
     hostname: hermes-agent-dashboard
     restart: unless-stopped
     env_file: stack.env
+    init: true
     security_opt:
       - no-new-privileges:true
     command: ["dashboard", "--host", "0.0.0.0", "--insecure", "--no-open"]
@@ -119656,6 +120723,7 @@ services:
     hostname: hermes-agent-terminal
     restart: unless-stopped
     env_file: stack.env
+    init: true
     tty: true
     stdin_open: true
     networks:
@@ -119675,6 +120743,7 @@ services:
 #    hostname: hermes-agent-camofox
 #    restart: unless-stopped
 #    env_file: stack.env
+#    init: true
 #    security_opt:
 #      - no-new-privileges:true
 #    networks:
@@ -119691,6 +120760,7 @@ services:
     hostname: hermes-agent-webui
     restart: unless-stopped
     env_file: stack.env
+    init: true
     security_opt:
       - no-new-privileges:true
     networks:
@@ -123711,7 +124781,7 @@ function outputExceptionsCrowdSec()
 
 SecAction "id:900001,phase:1,pass,nolog,t:none,setvar:'tx.allowed_methods=GET HEAD POST OPTIONS PUT PATCH DELETE PROPFIND PROPPATCH MKCOL COPY MOVE LOCK UNLOCK REPORT SEARCH'"
 
-SecAction "id:900002,phase:1,pass,nolog,t:none,setvar:'tx.allowed_request_content_type=|application/x-www-form-urlencoded| |multipart/form-data| |multipart/related| |multipart/byteranges| |text/xml| |application/xml| |application/soap+xml| |application/json| |application/cloudevents+json| |application/cloudevents-batch+json| |text/plain| |text/calendar| |application/octet-stream| |application/offset+octet-stream| |application/dns-message| |application/x-protobuf| |application/grpc| |application/grpc+proto| |application/grpc-web| |application/grpc-web+proto| |application/grpc-web-text| |application/x-ndjson| |application/ndjson| |application/activity+json| |application/ld+json| |application/x-git-upload-pack-request| |application/x-git-receive-pack-request| |application/x-git-upload-pack-result| |application/x-git-receive-pack-result| |application/vnd.git-lfs+json| |application/pdf| |application/graphql| |application/graphql-response+json| |application/csp-report| |application/reports+json| |text/event-stream| |image/jpeg| |image/png| |image/webp| |image/gif| |image/svg+xml| |image/avif| |image/bmp| |image/tiff|'"
+SecAction "id:900002,phase:1,pass,nolog,t:none,setvar:'tx.allowed_request_content_type=|application/x-www-form-urlencoded| |multipart/form-data| |multipart/related| |multipart/byteranges| |text/xml| |application/xml| |application/soap+xml| |application/json| |application/cloudevents+json| |application/cloudevents-batch+json| |text/plain| |text/calendar|  |application/transit+json| |application/octet-stream| |application/offset+octet-stream| |application/dns-message| |application/x-protobuf| |application/grpc| |application/grpc+proto| |application/grpc-web| |application/grpc-web+proto| |application/grpc-web-text| |application/x-ndjson| |application/ndjson| |application/activity+json| |application/ld+json| |application/x-git-upload-pack-request| |application/x-git-receive-pack-request| |application/x-git-upload-pack-result| |application/x-git-receive-pack-result| |application/vnd.git-lfs+json| |application/pdf| |application/graphql| |application/graphql-response+json| |application/csp-report| |application/reports+json| |text/event-stream| |image/jpeg| |image/png| |image/webp| |image/gif| |image/svg+xml| |image/avif| |image/bmp| |image/tiff|'"
 
 SecRule ARGS "@rx ^data:" "id:900010,phase:2,pass,nolog,ctl:ruleRemoveById=932235,ctl:ruleRemoveById=934170,ctl:ruleRemoveById=941100,ctl:ruleRemoveById=941130,ctl:ruleRemoveById=941170"
 
@@ -123795,6 +124865,13 @@ SecAction "id:9103004,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetById=930120;
 SecRule SERVER_NAME "@rx ^$SUB_HERMES_AGENT_WEBUI\." "id:9102400,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
     SecRule REQUEST_URI "@rx ^/api/"
 
+SecRule SERVER_NAME "@rx ^$SUB_CHATWOOT_APP\." "id:9102500,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetByTag=OWASP_CRS;REQUEST_COOKIES:cw_d_session_info"
+
+SecRule SERVER_NAME "@rx ^$SUB_OPENDESIGN_APP\." "id:9102600,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
+
+SecRule SERVER_NAME "@rx ^$SUB_PENPOT\." "id:9102700,phase:1,pass,nolog,t:none,chain"
+    SecRule REQUEST_URI "@rx ^/ws/" "ctl:ruleRemoveById=943120"
+
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/crowdsec/hshq-behavior.yaml
 # =====================================================================
@@ -123843,12 +124920,20 @@ whitelist:
       evt.Meta.target_fqdn == '$SUB_WORDPRESS.$HOMESERVER_DOMAIN' &&
       evt.Meta.http_status in ['404', '403'] &&
       evt.Meta.http_path matches '^/(wp-json|wp-admin)'
+    - >-
+      evt.Meta.service == 'http' &&
+      evt.Meta.http_status == '200' &&
+      evt.Meta.target_fqdn in ['$SUB_LITELLM_APP.$HOMESERVER_DOMAIN', '$SUB_OPENWEBUI_APP.$HOMESERVER_DOMAIN'] &&
+      evt.Parsed.verb in ['GET', 'HEAD']
 EOFMT
 }
 
 function updateCrowdSecExceptions()
 {
   set +e
+  if [ "$is_crowdsec_config_updated" = "true" ]; then
+    return
+  fi
   docker ps | grep -q crowdsec-app > /dev/null 2>&1
   if [ $? -ne 0 ]; then
     return
@@ -123856,6 +124941,7 @@ function updateCrowdSecExceptions()
   outputExceptionsCrowdSec
   startStopStack crowdsec stop
   startStopStack crowdsec start
+  is_crowdsec_config_updated=true
 }
 
 function performUpdateCrowdSec()
@@ -125334,7 +126420,7 @@ function installCalDiy()
   updateCaddyBlocks $SUB_CALDIY_APP $MANAGETLS_CALDIY_APP "$is_integrate_hshq" $NETDEFAULT_CALDIY_APP "$inner_block"
   insertSubAuthelia $SUB_CALDIY_APP.$HOMESERVER_DOMAIN bypass
   if ! [ "$is_integrate_hshq" = "false" ]; then
-    insertEnableSvcHeimdall caldiy "$FMLNAME_CALDIY_APP" $USERTYPE_CALDIY_APP "https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN" "caldiy.png" "$(getHeimdallOrderFromSub $SUB_CALDIY_APP $USERTYPE_CALDIY_APP)"
+    insertEnableSvcHeimdall caldiy "$FMLNAME_CALDIY_APP" $USERTYPE_CALDIY_APP "https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN" "caldiy.png" true "$(getHeimdallOrderFromSub $SUB_CALDIY_APP $USERTYPE_CALDIY_APP)"
     restartAllCaddyContainers
     checkAddDBConnection true caldiy "$FMLNAME_CALDIY_APP" postgres caldiy-db $CALDIY_DATABASE_NAME $CALDIY_DATABASE_USER $CALDIY_DATABASE_USER_PASSWORD
   fi
@@ -125924,6 +127010,1025 @@ function performUpdateArtCraft()
       curImageList=mirror.gcr.io/linuxserver/craft-apps:v0.24.6-ls28,ghcr.io/jw2122-kiwi/artcraft-mcp:73fca6cbdb0076c0b1adcb9e0131e6f0571314fa
       image_update_map[0]="mirror.gcr.io/linuxserver/craft-apps:v0.24.6-ls28,mirror.gcr.io/linuxserver/craft-apps:v0.24.6-ls28"
       image_update_map[1]="ghcr.io/jw2122-kiwi/artcraft-mcp:73fca6cbdb0076c0b1adcb9e0131e6f0571314fa,ghcr.io/jw2122-kiwi/artcraft-mcp:73fca6cbdb0076c0b1adcb9e0131e6f0571314fa"
+    ;;
+    *)
+      is_upgrade_error=true
+      perform_update_report="ERROR ($perform_stack_name): Unknown version (v$perform_stack_ver)"
+      return
+    ;;
+  esac
+  upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
+  perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+# Kimai
+function installKimai()
+{
+  set +e
+  is_integrate_hshq=$1
+  checkDeleteStackAndDirectory kimai "Kimai"
+  cdRes=$?
+  if [ $cdRes -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName kimai-db)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName kimai-app)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName kimai-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  set -e
+  mkdir $HSHQ_STACKS_DIR/kimai
+  mkdir $HSHQ_STACKS_DIR/kimai/config
+  mkdir $HSHQ_STACKS_DIR/kimai/data
+  mkdir $HSHQ_STACKS_DIR/kimai/plugins
+  mkdir $HSHQ_STACKS_DIR/kimai/db
+  mkdir $HSHQ_STACKS_DIR/kimai/dbexport
+  chmod 777 $HSHQ_STACKS_DIR/kimai/dbexport
+  mkdir $HSHQ_NONBACKUP_DIR/kimai
+  mkdir $HSHQ_NONBACKUP_DIR/kimai/redis
+  initServicesCredentials
+  set +e
+  addUserMailu alias $KIMAI_ADMIN_USERNAME $HOMESERVER_DOMAIN $EMAIL_ADMIN_EMAIL_ADDRESS
+  KIMAI_ADMIN_PASSWORD_HASH=$(htpasswd -bnBC 10 "" $KIMAI_ADMIN_PASSWORD | tr -d ':\n')
+  outputConfigKimai
+  installStack kimai kimai-app "Kimai is ready" $HOME/kimai.env 3
+  retVal=$?
+  if [ $retVal -ne 0 ]; then
+    return $retVal
+  fi
+  if ! [ "$KIMAI_INIT_ENV" = "true" ]; then
+    sendEmail -s "$FMLNAME_KIMAI_APP Admin Login Info" -b "$FMLNAME_KIMAI_APP Admin Email: $KIMAI_ADMIN_EMAIL_ADDRESS\n$FMLNAME_KIMAI_APP Admin Password: $KIMAI_ADMIN_PASSWORD\nADMIN API KEY: $KIMAI_ADMIN_API_KEY\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
+    KIMAI_INIT_ENV=true
+    updateConfigVar KIMAI_INIT_ENV $KIMAI_INIT_ENV
+  fi
+  sleep 3
+  addMCPServerLiteLLM "kimai" "kim" "http://kimai-mcp:80/mcp" http none ""
+  addReadOnlyUserToDatabase Kimai mysql kimai-db $KIMAI_DATABASE_NAME root $KIMAI_DATABASE_ROOT_PASSWORD $HSHQ_STACKS_DIR/kimai/dbexport $KIMAI_DATABASE_READONLYUSER $KIMAI_DATABASE_READONLYUSER_PASSWORD
+  setUserAPIKeyKimai "admin" "$KIMAI_ADMIN_API_KEY" "MCP"
+  MYSQL_PWD="${KIMAI_DATABASE_USER_PASSWORD}" docker exec -i -e MYSQL_PWD kimai-db mariadb --batch --skip-column-names --default-character-set=utf8mb4 --protocol=TCP --host=127.0.0.1 --user="${KIMAI_DATABASE_USER}" "${KIMAI_DATABASE_NAME}" <<SQL
+START TRANSACTION;
+SET @tz := CONVERT(FROM_BASE64('$(printf '%s' "$TZ" | base64 -w0)') USING utf8mb4);
+INSERT INTO kimai2_configuration (name, value) VALUES ('defaults.customer.country', 'US') ON DUPLICATE KEY UPDATE value = 'US';INSERT INTO kimai2_configuration (name, value) VALUES ('defaults.customer.currency', 'USD') ON DUPLICATE KEY UPDATE value = 'USD';
+INSERT INTO kimai2_configuration (name, value) VALUES ('defaults.customer.timezone', @tz) ON DUPLICATE KEY UPDATE value = @tz;
+INSERT INTO kimai2_configuration (name, value) VALUES ('defaults.customer.language', 'en') ON DUPLICATE KEY UPDATE value = 'en';
+INSERT INTO kimai2_configuration (name, value) VALUES ('defaults.user.timezone', @tz) ON DUPLICATE KEY UPDATE value = @tz;
+INSERT INTO kimai2_configuration (name, value) VALUES ('defaults.user.language', 'en') ON DUPLICATE KEY UPDATE value = 'en';
+INSERT INTO kimai2_configuration (name, value) VALUES ('defaults.user.locale', 'en_US') ON DUPLICATE KEY UPDATE value = 'en_US';
+COMMIT;
+SQL
+  if [ -z "$FMLNAME_KIMAI_APP" ]; then
+    set +e
+    echo "ERROR: Formal name is empty, returning..."
+    return 1
+  fi
+  set -e
+  inner_block=""
+  inner_block=$inner_block">>https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN {\n"
+  inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_SAFEHEADER\n"
+  inner_block=$inner_block">>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>reverse_proxy http://kimai-app:8001 {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>respond 404\n"
+  inner_block=$inner_block">>}"
+  updateCaddyBlocks $SUB_KIMAI_APP $MANAGETLS_KIMAI_APP "$is_integrate_hshq" $NETDEFAULT_KIMAI_APP "$inner_block"
+  insertSubAuthelia $SUB_KIMAI_APP.$HOMESERVER_DOMAIN bypass
+  if ! [ "$is_integrate_hshq" = "false" ]; then
+    insertEnableSvcAll kimai "$FMLNAME_KIMAI_APP" $USERTYPE_KIMAI_APP "https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN" "kimai.png" "$(getHeimdallOrderFromSub $SUB_KIMAI_APP $USERTYPE_KIMAI_APP)"
+    restartAllCaddyContainers
+    checkAddDBConnection true kimai "$FMLNAME_KIMAI_APP" mysql kimai-db $KIMAI_DATABASE_NAME $KIMAI_DATABASE_USER $KIMAI_DATABASE_USER_PASSWORD
+  fi
+}
+
+function outputConfigKimai()
+{
+  cat <<EOFMT > $HOME/kimai-compose.yml
+$STACK_VERSION_PREFIX kimai $(getScriptStackVersion kimai)
+
+services:
+  kimai-db:
+    image: $(getScriptImageByContainerName kimai-db)
+    container_name: kimai-db
+    hostname: kimai-db
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    command: mysqld --innodb-buffer-pool-size=128M --transaction-isolation=READ-COMMITTED --character-set-server=utf8mb4 --collation-server=utf8mb4_bin --max-connections=512 --innodb-rollback-on-timeout=OFF --innodb-lock-wait-timeout=120
+    networks:
+      - int-kimai-net
+      - dock-dbs-net
+    volumes:
+      - v-kimai-db:/var/lib/mysql
+      - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/kimai/dbexport:/dbexport
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.kimai-hourly-db.schedule=@every 1h"
+      - "ofelia.job-exec.kimai-hourly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.kimai-hourly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.kimai-hourly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.kimai-hourly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.kimai-hourly-db.email-from=Kimai Hourly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.kimai-hourly-db.mail-only-on-error=true"
+      - "ofelia.job-exec.kimai-monthly-db.schedule=0 0 8 1 * *"
+      - "ofelia.job-exec.kimai-monthly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.kimai-monthly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.kimai-monthly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.kimai-monthly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.kimai-monthly-db.email-from=Kimai Monthly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.kimai-monthly-db.mail-only-on-error=false"
+
+  kimai-app:
+    image: $(getScriptImageByContainerName kimai-app)
+    container_name: kimai-app
+    hostname: kimai-app
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - kimai-db
+    networks:
+      - int-kimai-net
+      - dock-ldap-net
+      - dock-ext-net
+      - dock-internalmail-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-kimai-data:/opt/kimai/var/data
+      - v-kimai-plugins:/opt/kimai/var/plugins
+      - \${PORTAINER_HSHQ_STACKS_DIR}/kimai/config/local.yaml:/opt/kimai/config/packages/local.yaml
+
+  kimai-mcp:
+    image: $(getScriptImageByContainerName kimai-mcp)
+    container_name: kimai-mcp
+    hostname: kimai-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-kimai-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+volumes:
+  v-kimai-db:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/kimai/db
+  v-kimai-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/kimai/data
+  v-kimai-plugins:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/kimai/plugins
+
+networks:
+  dock-proxy-net:
+    name: dock-proxy
+    external: true
+  dock-internalmail-net:
+    name: dock-internalmail
+    external: true
+  dock-ldap-net:
+    name: dock-ldap
+    external: true
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-dbs-net:
+    name: dock-dbs
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-kimai-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+
+EOFMT
+  cat <<EOFMT > $HOME/kimai.env
+TZ=\${PORTAINER_TZ}
+MYSQL_DATABASE=$KIMAI_DATABASE_NAME
+MYSQL_ROOT_PASSWORD=$KIMAI_DATABASE_ROOT_PASSWORD
+MYSQL_USER=$KIMAI_DATABASE_USER
+MYSQL_PASSWORD=$KIMAI_DATABASE_USER_PASSWORD
+DATABASE_URL=mysql://${KIMAI_DATABASE_USER}:${KIMAI_DATABASE_USER_PASSWORD}@kimai-db:3306/${KIMAI_DATABASE_NAME}?charset=utf8mb4
+APP_SECRET=$KIMAI_APP_SECRET
+DEFAULT_URI=https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN
+TRUSTED_HOSTS="^(${SUB_KIMAI_APP//./\\.}\.${HOMESERVER_DOMAIN//./\\.}|127\.0\.0\.1|localhost|kimai-app)\$"
+MAILER_FROM=$KIMAI_ADMIN_EMAIL_ADDRESS
+MAILER_URL=smtp://${SMTP_HOSTNAME}:${SMTP_HOSTPORT}
+TRUSTED_PROXIES=$DOCKER_NETWORK_RESERVED_RANGE
+CORS_ALLOW_ORIGIN=https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN
+APP_ENV=prod
+ADMINMAIL=$KIMAI_ADMIN_EMAIL_ADDRESS
+ADMINPASS=$KIMAI_ADMIN_PASSWORD
+KIMAI_BASE_URL=http://kimai-app:8001
+MCP_SERVER_PORT=80
+ALLOW_ALL_AGGREGATE=false
+IS_STATEFUL=false
+KIMAI_PUBLIC_URL=https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN
+EOFMT
+  cat <<EOFMT > $HSHQ_STACKS_DIR/kimai/config/local.yaml
+kimai:
+    ldap:
+        activate: true
+        connection:
+            host: "${LDAP_URI}"
+            useStartTls: true
+            username: "${LDAP_READONLY_USER_BIND_DN}"
+            password: "${LDAP_READONLY_USER_PASSWORD}"
+        user:
+            baseDn: "${LDAP_BASE_DN}"
+            usernameAttribute: "uid"
+            filter: "(&(objectClass=person)(|(memberOf=cn=${LDAP_ADMIN_USER_GROUP_NAME},ou=groups,${LDAP_BASE_DN})(memberOf=cn=${LDAP_PRIMARY_USER_GROUP_NAME},ou=groups,${LDAP_BASE_DN})))"
+            attributes:
+                - { ldap_attr: "uid", user_method: setUserIdentifier }
+                - { ldap_attr: "cn", user_method: setAlias }
+                - { ldap_attr: "mail", user_method: setEmail }
+        role:
+            baseDn: "ou=groups,${LDAP_BASE_DN}"
+            filter: "(|(cn=${LDAP_ADMIN_USER_GROUP_NAME})(cn=${LDAP_PRIMARY_USER_GROUP_NAME}))"
+            groups:
+                - { ldap_value: "${LDAP_ADMIN_USER_GROUP_NAME}", role: ROLE_ADMIN }
+                - { ldap_value: "${LDAP_PRIMARY_USER_GROUP_NAME}", role: ROLE_USER }
+
+EOFMT
+}
+
+function setUserAPIKeyKimai()
+{
+  local add_kimai_user="$1"
+  local add_kimai_api_key="$2"
+  local api_key_label="$3"
+  local started=$SECONDS
+  [[ -n "${TZ:-}" && ${#TZ} -le 255 ]] || { printf 'TZ must be set and at most 255 characters\n' >&2; return 1; }
+  until [[ "$(MYSQL_PWD="${KIMAI_DATABASE_USER_PASSWORD}" docker exec -e MYSQL_PWD kimai-db mariadb --batch --skip-column-names --default-character-set=utf8mb4 --protocol=TCP --host=127.0.0.1 --user="${KIMAI_DATABASE_USER}" "${KIMAI_DATABASE_NAME}" -e "SELECT 1 FROM DUAL WHERE EXISTS (SELECT 1 FROM kimai2_users WHERE username = CONVERT(FROM_BASE64('$(printf '%s' "$add_kimai_user" | base64 -w0)') USING utf8mb4)) AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'kimai2_access_token')" 2>/dev/null)" == "1" ]]
+  do
+    if (( SECONDS - started >= 300 )); then
+      printf 'Timed out waiting for the Kimai schema and user "%s"\n' "$add_kimai_user" >&2
+      return 1
+    fi
+    sleep 2
+  done
+  MYSQL_PWD="${KIMAI_DATABASE_USER_PASSWORD}" docker exec -i -e MYSQL_PWD kimai-db mariadb --batch --skip-column-names --default-character-set=utf8mb4 --protocol=TCP --host=127.0.0.1 --user="${KIMAI_DATABASE_USER}" "${KIMAI_DATABASE_NAME}" <<SQL
+START TRANSACTION;
+SET @label := CONVERT(FROM_BASE64('$(printf '%s' "$api_key_label" | base64 -w0)') USING utf8mb4);
+SET @newtoken := CONVERT(FROM_BASE64('$(printf '%s' "$add_kimai_api_key" | base64 -w0)') USING utf8mb4);
+SET @tz := CONVERT(FROM_BASE64('$(printf '%s' "$TZ" | base64 -w0)') USING utf8mb4);
+SELECT id INTO @uid FROM kimai2_users WHERE username = CONVERT(FROM_BASE64('$(printf '%s' "$add_kimai_user" | base64 -w0)') USING utf8mb4) FOR UPDATE;
+SET @token := (SELECT token FROM kimai2_access_token WHERE user_id = @uid AND name = @label AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP()) ORDER BY id DESC LIMIT 1);
+INSERT INTO kimai2_access_token (user_id, token, name, last_usage, expires_at) SELECT @uid, @newtoken, @label, NULL, NULL FROM DUAL WHERE @uid IS NOT NULL AND @token IS NULL;
+SET @token := COALESCE(@token, (SELECT token FROM kimai2_access_token WHERE id = LAST_INSERT_ID() AND user_id = @uid));
+INSERT INTO kimai2_user_preferences (user_id, name, value) SELECT @uid, '__wizards__', 'intro,profile' FROM DUAL WHERE @uid IS NOT NULL ON DUPLICATE KEY UPDATE value = CASE WHEN kimai2_user_preferences.value IS NULL OR kimai2_user_preferences.value = '' THEN 'intro,profile' WHEN FIND_IN_SET('intro', kimai2_user_preferences.value) = 0 AND FIND_IN_SET('profile', kimai2_user_preferences.value) = 0 THEN CONCAT(kimai2_user_preferences.value, ',intro,profile') WHEN FIND_IN_SET('intro', kimai2_user_preferences.value) = 0 THEN CONCAT(kimai2_user_preferences.value, ',intro') WHEN FIND_IN_SET('profile', kimai2_user_preferences.value) = 0 THEN CONCAT(kimai2_user_preferences.value, ',profile') ELSE kimai2_user_preferences.value END;
+INSERT INTO kimai2_user_preferences (user_id, name, value) SELECT @uid, 'timezone', @tz FROM DUAL WHERE @uid IS NOT NULL ON DUPLICATE KEY UPDATE value = @tz;
+INSERT INTO kimai2_user_preferences (user_id, name, value) SELECT @uid, 'language', 'en' FROM DUAL WHERE @uid IS NOT NULL ON DUPLICATE KEY UPDATE value = 'en';
+INSERT INTO kimai2_user_preferences (user_id, name, value) SELECT @uid, 'locale', 'en_US' FROM DUAL WHERE @uid IS NOT NULL ON DUPLICATE KEY UPDATE value = 'en_US';
+INSERT INTO kimai2_user_preferences (user_id, name, value) SELECT @uid, 'first_weekday', 'sunday' FROM DUAL WHERE @uid IS NOT NULL ON DUPLICATE KEY UPDATE value = 'sunday';
+INSERT INTO kimai2_access_token (user_id, token, name, last_usage, expires_at) SELECT NULL, NULL, NULL, NULL, NULL FROM DUAL WHERE @token IS NULL;
+COMMIT;
+SQL
+}
+
+function performUpdateKimai()
+{
+  perform_stack_name=kimai
+  prepPerformUpdate
+  if [ $? -ne 0 ]; then return 1; fi
+  # The current version is included as a placeholder for when the next version arrives.
+  case "$perform_stack_ver" in
+    1)
+      newVer=v1
+      curImageList=mirror.gcr.io/mariadb:12.0.2-ubi10,mirror.gcr.io/kimai/kimai2:2.75.0,ghcr.io/homeserverhq/kimai-mcp:v1.0
+      image_update_map[0]="mirror.gcr.io/mariadb:12.0.2-ubi10,mirror.gcr.io/mariadb:12.0.2-ubi10"
+      image_update_map[1]="mirror.gcr.io/kimai/kimai2:2.75.0,mirror.gcr.io/kimai/kimai2:2.75.0"
+      image_update_map[2]="ghcr.io/homeserverhq/kimai-mcp:v1.0,ghcr.io/homeserverhq/kimai-mcp:v1.0"
+    ;;
+    *)
+      is_upgrade_error=true
+      perform_update_report="ERROR ($perform_stack_name): Unknown version (v$perform_stack_ver)"
+      return
+    ;;
+  esac
+  upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
+  perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+# Chatwoot
+function installChatwoot()
+{
+  set +e
+  is_integrate_hshq=$1
+  checkDeleteStackAndDirectory chatwoot "Chatwoot"
+  cdRes=$?
+  if [ $cdRes -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName chatwoot-db)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName chatwoot-app)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName chatwoot-redis)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName chatwoot-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  set -e
+  mkdir $HSHQ_STACKS_DIR/chatwoot
+  mkdir $HSHQ_STACKS_DIR/chatwoot/config
+  mkdir $HSHQ_STACKS_DIR/chatwoot/data
+  mkdir $HSHQ_STACKS_DIR/chatwoot/db
+  mkdir $HSHQ_STACKS_DIR/chatwoot/dbexport
+  chmod 777 $HSHQ_STACKS_DIR/chatwoot/dbexport
+  initServicesCredentials
+  set +e
+  addUserMailu alias $CHATWOOT_ADMIN_USERNAME $HOMESERVER_DOMAIN $EMAIL_ADMIN_EMAIL_ADDRESS
+  CHATWOOT_ADMIN_PASSWORD_HASH=$(htpasswd -bnBC 10 "" $CHATWOOT_ADMIN_PASSWORD | tr -d ':\n')
+  outputConfigChatwoot
+  installStack chatwoot chatwoot-app "Listening on" $HOME/chatwoot.env 3
+  retVal=$?
+  if [ $retVal -ne 0 ]; then
+    return $retVal
+  fi
+  sleep 3
+  addMCPServerLiteLLM "chatwoot" "cwo" "http://chatwoot-mcp:80/mcp" http none ""
+  bootstrapAdminChatwoot
+  addReadOnlyUserToDatabase Chatwoot postgres chatwoot-db $CHATWOOT_DATABASE_NAME $CHATWOOT_DATABASE_USER $CHATWOOT_DATABASE_USER_PASSWORD $HSHQ_STACKS_DIR/chatwoot/dbexport $CHATWOOT_DATABASE_READONLYUSER $CHATWOOT_DATABASE_READONLYUSER_PASSWORD
+  if [ -z "$FMLNAME_CHATWOOT_APP" ]; then
+    set +e
+    echo "ERROR: Formal name is empty, returning..."
+    return 1
+  fi
+  if ! [ "$CHATWOOT_INIT_ENV" = "true" ]; then
+    sendEmail -s "$FMLNAME_CHATWOOT_APP Admin Login Info" -b "$FMLNAME_CHATWOOT_APP Admin Email: $CHATWOOT_ADMIN_EMAIL_ADDRESS\n$FMLNAME_CHATWOOT_APP Admin Password: $CHATWOOT_ADMIN_PASSWORD\nADMIN API KEY: $CHATWOOT_ADMIN_API_KEY\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
+    CHATWOOT_INIT_ENV=true
+    updateConfigVar CHATWOOT_INIT_ENV $CHATWOOT_INIT_ENV
+  fi
+  set -e
+  inner_block=""
+  inner_block=$inner_block">>https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN {\n"
+  inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_SAFEHEADER\n"
+  inner_block=$inner_block">>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>reverse_proxy http://chatwoot-app:3000 {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>respond 404\n"
+  inner_block=$inner_block">>}"
+  updateCaddyBlocks $SUB_CHATWOOT_APP $MANAGETLS_CHATWOOT_APP "$is_integrate_hshq" $NETDEFAULT_CHATWOOT_APP "$inner_block"
+  insertSubAuthelia $SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN bypass
+  if ! [ "$is_integrate_hshq" = "false" ]; then
+    insertEnableSvcAll chatwoot "$FMLNAME_CHATWOOT_APP" $USERTYPE_CHATWOOT_APP "https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN" "chatwoot.png" "$(getHeimdallOrderFromSub $SUB_CHATWOOT_APP $USERTYPE_CHATWOOT_APP)"
+    restartAllCaddyContainers
+    checkAddDBConnection true chatwoot "$FMLNAME_CHATWOOT_APP" postgres chatwoot-db $CHATWOOT_DATABASE_NAME $CHATWOOT_DATABASE_USER $CHATWOOT_DATABASE_USER_PASSWORD
+  fi
+}
+
+function outputConfigChatwoot()
+{
+  cat <<EOFMT > $HOME/chatwoot-compose.yml
+$STACK_VERSION_PREFIX chatwoot $(getScriptStackVersion chatwoot)
+
+services:
+  chatwoot-db:
+    image: $(getScriptImageByContainerName chatwoot-db)
+    container_name: chatwoot-db
+    hostname: chatwoot-db
+    user: "\${PORTAINER_UID}:\${PORTAINER_GID}"
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 256mb
+    networks:
+      - int-chatwoot-net
+      - dock-dbs-net
+    volumes:
+      - \${PORTAINER_HSHQ_STACKS_DIR}/chatwoot/db:/var/lib/postgresql/data
+      - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/chatwoot/dbexport:/dbexport
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.chatwoot-hourly-db.schedule=@every 1h"
+      - "ofelia.job-exec.chatwoot-hourly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.chatwoot-hourly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.chatwoot-hourly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.chatwoot-hourly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.chatwoot-hourly-db.email-from=Chatwoot Hourly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.chatwoot-hourly-db.mail-only-on-error=true"
+      - "ofelia.job-exec.chatwoot-monthly-db.schedule=0 0 8 1 * *"
+      - "ofelia.job-exec.chatwoot-monthly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.chatwoot-monthly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.chatwoot-monthly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.chatwoot-monthly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.chatwoot-monthly-db.email-from=Chatwoot Monthly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.chatwoot-monthly-db.mail-only-on-error=false"
+
+  chatwoot-app:
+    image: $(getScriptImageByContainerName chatwoot-app)
+    container_name: chatwoot-app
+    hostname: chatwoot-app
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    entrypoint: docker/entrypoints/rails.sh
+    command: ['bundle', 'exec', 'rails', 's', '-p', '3000', '-b', '0.0.0.0']
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - chatwoot-db
+      - chatwoot-redis
+    networks:
+      - int-chatwoot-net
+      - dock-ext-net
+      - dock-internalmail-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-chatwoot-data:/app/storage
+
+  chatwoot-sidekiq:
+    image: $(getScriptImageByContainerName chatwoot-app)
+    container_name: chatwoot-sidekiq
+    hostname: chatwoot-sidekiq
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    command: ['bundle', 'exec', 'sidekiq', '-C', 'config/sidekiq.yml']
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - chatwoot-db
+      - chatwoot-redis
+    networks:
+      - int-chatwoot-net
+      - dock-ext-net
+      - dock-internalmail-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-chatwoot-data:/app/storage
+
+  chatwoot-redis:
+    image: $(getScriptImageByContainerName chatwoot-redis)
+    container_name: chatwoot-redis
+    hostname: chatwoot-redis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: redis-server
+      --requirepass $CHATWOOT_REDIS_PASSWORD
+    networks:
+      - dock-dbs-net
+      - int-chatwoot-net
+
+  chatwoot-mcp:
+    image: $(getScriptImageByContainerName chatwoot-mcp)
+    container_name: chatwoot-mcp
+    hostname: chatwoot-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-chatwoot-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+volumes:
+  v-chatwoot-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/chatwoot/data
+
+networks:
+  dock-internalmail-net:
+    name: dock-internalmail
+    external: true
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-dbs-net:
+    name: dock-dbs
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-chatwoot-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+
+EOFMT
+  cat <<EOFMT > $HOME/chatwoot.env
+TZ=\${PORTAINER_TZ}
+POSTGRES_DB=$CHATWOOT_DATABASE_NAME
+POSTGRES_USER=$CHATWOOT_DATABASE_USER
+POSTGRES_PASSWORD=$CHATWOOT_DATABASE_USER_PASSWORD
+POSTGRES_HOST=chatwoot-db
+POSTGRES_DATABASE=$CHATWOOT_DATABASE_NAME
+POSTGRES_USERNAME=$CHATWOOT_DATABASE_USER
+SECRET_KEY_BASE=$CHATWOOT_SECRET_KEY_BASE
+FRONTEND_URL=https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN
+DEFAULT_LOCALE=en
+FORCE_SSL=false
+ENABLE_ACCOUNT_SIGNUP=false
+REDIS_URL=redis://:$CHATWOOT_REDIS_PASSWORD@chatwoot-redis:6379
+RAILS_ENV=production
+NODE_ENV=production
+NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
+MAILER_SENDER_EMAIL=Chatwoot $(getAdminEmailName) <$CHATWOOT_ADMIN_EMAIL_ADDRESS>
+SMTP_DOMAIN=$HOMESERVER_DOMAIN
+SMTP_ADDRESS=$SMTP_HOSTNAME
+SMTP_PORT=$SMTP_HOSTPORT
+SMTP_ENABLE_STARTTLS_AUTO=true
+SMTP_OPENSSL_VERIFY_MODE=peer
+MAILER_INBOUND_EMAIL_DOMAIN=$HOMESERVER_DOMAIN
+ACTIVE_STORAGE_SERVICE=local
+VIPS_BLOCK_UNTRUSTED=1
+RAILS_LOG_TO_STDOUT=true
+LOG_LEVEL=info
+LOG_SIZE=500
+ENABLE_PUSH_RELAY_SERVER=true
+INSTALLATION_ENV=docker
+CHATWOOT_BASE_URL=http://chatwoot-app:3000
+MCP_SERVER_PORT=80
+ALLOW_ALL_AGGREGATE=false=false
+IS_STATEFUL=false
+CHATWOOT_PUBLIC_URL=https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN
+EOFMT
+}
+
+function bootstrapAdminChatwoot()
+{
+  CHATWOOT_ADMIN_API_KEY=""
+  local admin_name="$(getAdminEmailName)"
+  local company_name="$HOMESERVER_NAME"
+  local admin_email="$CHATWOOT_ADMIN_EMAIL_ADDRESS"
+  local admin_password="$CHATWOOT_ADMIN_PASSWORD"
+  local subscribe_to_updates="false"
+  local website="https://www.$HOMESERVER_DOMAIN"
+  local timezone="$TZ"
+  local name_b64 company_b64 email_b64 password_b64 subscribe_b64 website_b64 timezone_b64
+  local ruby_script runner_output
+  if [[ -z "$admin_name" || -z "$company_name" || -z "$admin_email" || -z "$admin_password" || -z "$website" ]]; then
+    printf 'Usage: bootstrapAdminChatwoot\n' >&2
+    return 1
+  fi
+  if [[ "$subscribe_to_updates" != "true" && "$subscribe_to_updates" != "false" ]]; then
+    printf 'subscribe must be true or false\n' >&2
+    return 1
+  fi
+  docker exec -i chatwoot-app bundle exec rails db:chatwoot_prepare > /dev/null 2>&1
+  local attempts="60"
+  local delay="2"
+  local attempt
+  local is_chatwoot_ready=false
+  for ((attempt = 1; attempt <= attempts; attempt++)); do
+    if docker exec chatwoot-app bundle exec rails runner 'exit((ActiveRecord::Base.connection.active? && Redis::Alfred.with { |conn| conn.ping == "PONG" }) ? 0 : 1)' >/dev/null 2>&1; then
+      is_chatwoot_ready=true
+      break
+    fi
+    sleep "$delay"
+  done
+  if ! [ "$is_chatwoot_ready" = "true" ]; then
+    printf 'Chatwoot is not ready\n' >&2
+    return 1
+  fi
+  echo "Provisioning chatwoot, please wait..."
+  name_b64="$(printf '%s' "$admin_name" | base64 | tr -d '\n')"
+  company_b64="$(printf '%s' "$company_name" | base64 | tr -d '\n')"
+  email_b64="$(printf '%s' "$admin_email" | base64 | tr -d '\n')"
+  password_b64="$(printf '%s' "$admin_password" | base64 | tr -d '\n')"
+  subscribe_b64="$(printf '%s' "$subscribe_to_updates" | base64 | tr -d '\n')"
+  website_b64="$(printf '%s' "$website" | base64 | tr -d '\n')"
+  timezone_b64="$(printf '%s' "$timezone" | base64 | tr -d '\n')"
+  ruby_script=$(cat <<RUBY
+  require 'base64'
+  name = Base64.strict_decode64('${name_b64}')
+  company = Base64.strict_decode64('${company_b64}')
+  email = Base64.strict_decode64('${email_b64}')
+  password = Base64.strict_decode64('${password_b64}')
+  subscribe = Base64.strict_decode64('${subscribe_b64}') == 'true'
+  website = Base64.strict_decode64('${website_b64}')
+  timezone = Base64.strict_decode64('${timezone_b64}')
+  email = email.strip.downcase
+  website = website.strip
+  website = 'https://' + website unless website.start_with?('http://', 'https://')
+  begin
+    existing_user = User.find_by(email: email)
+    if Account.exists? || User.exists?
+      account = existing_user&.account_users&.first&.account
+      valid_rerun = Account.count == 1 && User.count == 1 && !existing_user.nil? &&
+                    existing_user.type == 'SuperAdmin' && existing_user.confirmed? &&
+                    existing_user.account_users.count == 1 &&
+                    existing_user.account_users.first.administrator? &&
+                    account.custom_attributes['onboarding_step'].nil?
+      raise 'Chatwoot already contains accounts or users' unless valid_rerun
+      Redis::Alfred.delete(Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
+      token = existing_user.access_token || existing_user.create_access_token
+      puts "Admin already provisioned: account_id=#{account.id} user_id=#{existing_user.id} email=#{email}"
+      puts "CHATWOOT_ADMIN_API_KEY=#{token.token}"
+      exit 0
+    end
+    account = nil
+    user = nil
+    ActiveRecord::Base.transaction do
+      account = Account.create!(
+        name: company,
+        locale: 'en',
+        custom_attributes: {
+          'website' => website,
+          'industry' => 'Other',
+          'company_size' => '1-10',
+          'timezone' => timezone,
+          'referral_source' => 'other',
+          'user_role' => 'other'
+        }
+      )
+      Current.account = account
+      user = User.new(
+        email: email,
+        name: name,
+        password: password,
+        password_confirmation: password,
+        type: 'SuperAdmin'
+      )
+      user.skip_confirmation!
+      user.skip_confirmation_notification!
+      user.save!
+      AccountUser.create!(account: account, user: user, role: :administrator)
+    end
+    Redis::Alfred.delete(Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
+    ChatwootHub.register_instance(company, name, email) if subscribe
+    token = user.access_token || user.create_access_token
+    puts "Admin provisioned: account_id=#{account.id} user_id=#{user.id} email=#{email}"
+    puts "CHATWOOT_ADMIN_API_KEY=#{token.token}"
+  rescue StandardError => e
+    warn "ERROR: #{e.message}"
+    exit 1
+  end
+RUBY
+)
+  if ! runner_output="$(printf '%s' "$ruby_script" | docker exec -i chatwoot-app bundle exec rails runner - 2>&1)"; then
+    printf '%s\n' "$runner_output" >&2
+    printf 'Failed to bootstrap admin\n' >&2
+    return 1
+  fi
+  CHATWOOT_ADMIN_API_KEY="$(printf '%s\n' "$runner_output" | sed -n 's/^CHATWOOT_ADMIN_API_KEY=//p' | tail -n1)"
+  printf '%s\n' "$runner_output" | grep -v '^CHATWOOT_ADMIN_API_KEY=' || true
+  if [[ -z "$CHATWOOT_ADMIN_API_KEY" ]]; then
+    printf 'Failed to read admin API key\n' >&2
+    return 1
+  fi
+  updateConfigVar CHATWOOT_ADMIN_API_KEY "$CHATWOOT_ADMIN_API_KEY"
+}
+
+function performUpdateChatwoot()
+{
+  perform_stack_name=chatwoot
+  prepPerformUpdate
+  if [ $? -ne 0 ]; then return 1; fi
+  # The current version is included as a placeholder for when the next version arrives.
+  case "$perform_stack_ver" in
+    1)
+      newVer=v1
+      curImageList=mirror.gcr.io/pgvector/pgvector:pg17,mirror.gcr.io/chatwoot/chatwoot:v4.20.3-ce,mirror.gcr.io/valkey/valkey:alpine3.23,ghcr.io/homeserverhq/chatwoot-mcp:v1.0
+      image_update_map[0]="mirror.gcr.io/pgvector/pgvector:pg17,mirror.gcr.io/pgvector/pgvector:pg17"
+      image_update_map[1]="mirror.gcr.io/chatwoot/chatwoot:v4.20.3-ce,mirror.gcr.io/chatwoot/chatwoot:v4.20.3-ce"
+      image_update_map[2]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
+      image_update_map[3]="ghcr.io/homeserverhq/chatwoot-mcp:v1.0,ghcr.io/homeserverhq/chatwoot-mcp:v1.0"
+    ;;
+    *)
+      is_upgrade_error=true
+      perform_update_report="ERROR ($perform_stack_name): Unknown version (v$perform_stack_ver)"
+      return
+    ;;
+  esac
+  upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
+  perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+# OpenDesign
+function installOpenDesign()
+{
+  set +e
+  is_integrate_hshq=$1
+  checkDeleteStackAndDirectory opendesign "OpenDesign"
+  cdRes=$?
+  if [ $cdRes -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName opendesign-app)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName opendesign-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  set -e
+  mkdir $HSHQ_STACKS_DIR/opendesign
+  mkdir $HSHQ_STACKS_DIR/opendesign/config
+  mkdir $HSHQ_STACKS_DIR/opendesign/data
+  mkdir $HSHQ_STACKS_DIR/opendesign/opencode
+  mkdir $HSHQ_STACKS_DIR/opendesign/opencode/local
+  mkdir $HSHQ_STACKS_DIR/opendesign/opencode/cache
+  mkdir $HSHQ_STACKS_DIR/opendesign/opencode/config
+  initServicesCredentials
+  set +e
+  outputConfigOpenDesign
+  installStack opendesign opendesign-app "" $HOME/opendesign.env
+  retVal=$?
+  if [ $retVal -ne 0 ]; then
+    return $retVal
+  fi
+  if ! [ "$OPENDESIGN_INIT_ENV" = "true" ]; then
+    sendEmail -s "$FMLNAME_OPENDESIGN_APP Login Info" -b "$FMLNAME_OPENDESIGN_APP Web Username: open-design\n$FMLNAME_OPENDESIGN_APP Web Password: $OPENDESIGN_API_TOKEN\n$FMLNAME_OPENDESIGN_APP MCP Token (All): $OPENDESIGN_MCP_ALL_KEY\n$FMLNAME_OPENDESIGN_APP MCP Token (SafeWrite): $OPENDESIGN_MCP_SAFEWRITE_KEY\n$FMLNAME_OPENDESIGN_APP MCP Token (Readonly): $OPENDESIGN_MCP_READONLY_KEY\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
+    OPENDESIGN_INIT_ENV=true
+    updateConfigVar OPENDESIGN_INIT_ENV $OPENDESIGN_INIT_ENV
+  fi
+  sleep 3
+  if [ -z "$FMLNAME_OPENDESIGN_APP" ]; then
+    set +e
+    echo "ERROR: Formal name is empty, returning..."
+    return 1
+  fi
+  addMCPServerLiteLLM "opendesign" "ode" "http://opendesign-app:7457/mcp" http none ""
+  set -e
+  inner_block=""
+  inner_block=$inner_block">>https://$SUB_OPENDESIGN_APP.$HOMESERVER_DOMAIN {\n"
+  inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_SAFEHEADER\n"
+  inner_block=$inner_block">>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>reverse_proxy http://opendesign-app:7456 {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>respond 404\n"
+  inner_block=$inner_block">>}"
+  updateCaddyBlocks $SUB_OPENDESIGN_APP $MANAGETLS_OPENDESIGN_APP "$is_integrate_hshq" $NETDEFAULT_OPENDESIGN_APP "$inner_block"
+  insertSubAuthelia $SUB_OPENDESIGN_APP.$HOMESERVER_DOMAIN ${LDAP_PRIMARY_USER_GROUP_NAME}
+  if ! [ "$is_integrate_hshq" = "false" ]; then
+    insertEnableSvcAll opendesign "$FMLNAME_OPENDESIGN_APP" $USERTYPE_OPENDESIGN_APP "https://$SUB_OPENDESIGN_APP.$HOMESERVER_DOMAIN" "opendesign.png" "$(getHeimdallOrderFromSub $SUB_OPENDESIGN_APP $USERTYPE_OPENDESIGN_APP)"
+    restartAllCaddyContainers
+  fi
+}
+
+function outputConfigOpenDesign()
+{
+  cat <<EOFMT > $HOME/opendesign-compose.yml
+$STACK_VERSION_PREFIX opendesign $(getScriptStackVersion opendesign)
+
+services:
+  opendesign-app:
+    image: $(getScriptImageByContainerName opendesign-app)
+    container_name: opendesign-app
+    hostname: opendesign-app
+    restart: unless-stopped
+    env_file: stack.env
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 256
+    networks:
+      - int-opendesign-net
+      - dock-ext-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-opendesign-data:/app/.od
+      - $HSHQ_STACKS_DIR/opendesign/config/opencode.json:/run/secrets/opencode.json:ro
+      - v-opendesign-opencode_local:/home/open-design/.local
+      - v-opendesign-opencode_cache:/home/open-design/.cache/opencode
+      - v-opendesign-opencode_config:/home/open-design/.config/opencode
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:7456/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  opendesign-mcp:
+    image: $(getScriptImageByContainerName opendesign-mcp)
+    container_name: opendesign-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 128
+    depends_on:
+      - opendesign-app
+    network_mode: "service:opendesign-app"
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/opendesign/config/opendesign-mcp-tokens.json:/run/secrets/opendesign-mcp-tokens.json:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:7457/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  v-opendesign-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/opendesign/data
+  v-opendesign-opencode_local:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/opendesign/opencode/local
+  v-opendesign-opencode_cache:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/opendesign/opencode/cache
+  v-opendesign-opencode_config:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/opendesign/opencode/config
+
+networks:
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-opendesign-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+
+EOFMT
+  cat <<EOFMT > $HOME/opendesign.env
+TZ=\${PORTAINER_TZ}
+NODE_ENV=production
+NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
+NODE_OPTIONS=--max-old-space-size=192
+OD_BIND_HOST=0.0.0.0
+OD_PORT=7456
+OD_WEB_PORT=7456
+OD_ALLOWED_ORIGINS=http://localhost,http://127.0.0.1,http://opendesign-app,https://$SUB_OPENDESIGN_APP.$HOMESERVER_DOMAIN
+OD_DISABLE_API_AUTH=
+OD_API_TOKEN=$OPENDESIGN_API_TOKEN
+OD_CODEX_SANDBOX=
+MCP_HOST=0.0.0.0
+MCP_PORT=7457
+OD_DAEMON_URL=http://127.0.0.1:7456
+OD_CLI_PATH=/app/apps/daemon/dist/cli.js
+OD_MCP_TOKENS_FILE=/run/secrets/opendesign-mcp-tokens.json
+OD_MCP_SESSION_IDLE_MS=1800000
+OD_MCP_MAX_SESSIONS=8
+OD_MCP_LOG_LEVEL=info
+LITELLM_AUTH_KEY=$LITELLM_AUTH_KEY
+OPENCODE_CONFIG=/run/secrets/opencode.json
+npm_config_cache=/home/open-design/.cache/opencode/npm
+OD_PUBLIC_BASE_URL=https://$SUB_OPENDESIGN_APP.$HOMESERVER_DOMAIN
+EOFMT
+  cat <<EOFMT > $HSHQ_STACKS_DIR/opendesign/config/opendesign-mcp-tokens.json
+{
+  "tokens": [
+    {
+      "id": "auth_all",
+      "role": "all",
+      "sha256": "$(printf '%s' "$OPENDESIGN_MCP_ALL_KEY" | openssl dgst -sha256 | awk '{printf $NF}')"
+    },
+    {
+      "id": "auth_safewrite",
+      "role": "safewrite",
+      "sha256": "$(printf '%s' "$OPENDESIGN_MCP_SAFEWRITE_KEY" | openssl dgst -sha256 | awk '{printf $NF}')"
+    },
+    {
+      "id": "auth_readonly",
+      "role": "readonly",
+      "sha256": "$(printf '%s' "$OPENDESIGN_MCP_READONLY_KEY" | openssl dgst -sha256 | awk '{printf $NF}')"
+    }
+  ]
+}
+EOFMT
+  cat <<EOFMT > $HSHQ_STACKS_DIR/opendesign/config/opencode.json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "litellm": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "LiteLLM",
+      "options": {
+        "baseURL": "http://litellm-proxy:4000/v1",
+        "apiKey": "{env:LITELLM_AUTH_KEY}"
+      },
+      "models": {
+        "LongContext": {
+          "name": "LongContext"
+        }
+      }
+    }
+  },
+  "model": "litellm/LongContext"
+}
+EOFMT
+}
+
+function performUpdateOpenDesign()
+{
+  perform_stack_name=opendesign
+  prepPerformUpdate
+  if [ $? -ne 0 ]; then return 1; fi
+  # The current version is included as a placeholder for when the next version arrives.
+  case "$perform_stack_ver" in
+    1)
+      newVer=v1
+      curImageList=ghcr.io/homeserverhq/open-design-app:v0.27.4,ghcr.io/homeserverhq/open-design-mcp:v0.27.4
+      image_update_map[0]="ghcr.io/homeserverhq/open-design-app:v0.27.4,ghcr.io/homeserverhq/open-design-app:v0.27.4"
+      image_update_map[1]="ghcr.io/homeserverhq/open-design-mcp:v0.27.4,ghcr.io/homeserverhq/open-design-mcp:v0.27.4"
     ;;
     *)
       is_upgrade_error=true
@@ -135135,7 +137240,7 @@ EOFMT
 TZ=\${PORTAINER_TZ}
 LOGIN=$DBGATE_ADMIN_USERNAME
 PASSWORD=$DBGATE_ADMIN_PASSWORD
-CONNECTIONS=ActivePieces,Adminer,Automatisch,Budibase,Calcom,Discourse,Dolibarr,EasyAppointments,EspoCRM,Firefly,FrappeHR,FreshRSS,Ghost,Gitea,Gitlab,Guacamole,HomeAssistant,Huginn,Immich,Invidious,InvoiceNinja,InvoiceShelf,Kanboard,Keila,KillBill,KillBillAPI,Langfuse,Linkwarden,Mastodon,Matomo,Matrix,Mealie,MeshCentral,Metabase,MindsDB,MintHCM,n8n,Nextcloud,Odoo,Ombi,OpenProject,Paperless,Pastefy,PeerTube,Penpot,PhotoPrism,Piped,Pixelfed,Rallly,Revolt,Shlink,SpeedtestTrackerLocal,SpeedtestTrackerVPN,StandardNotes,Twenty,Vaultwarden,Wallabag,Wekan,Wikijs,WordPress,Yamtrack,Zammad,Zulip,Taiga,OpenSign,DocuSeal,ControlR,Akaunting,Axelor,Langflow,Firecrawl,LibreChat,OpenWebUI,Khoj,LobeChat,RAGFlow,Dify,MindsDB,WaterCrawl,Flowise,NocoDB,Ente,Morphic,DocsGPT,Memos,Speakr,Monica,AFFiNE,Joplin,Superset,LiteLLM,Langfuse,Skyvern,Wger,WorkoutCool,SuiteCRM,HedgeDoc,BasicMemory,Cognee,LightRAG,mdCollab,SecretSanta,CalDiy
+CONNECTIONS=ActivePieces,Adminer,Automatisch,Budibase,Calcom,Discourse,Dolibarr,EasyAppointments,EspoCRM,Firefly,FrappeHR,FreshRSS,Ghost,Gitea,Gitlab,Guacamole,HomeAssistant,Huginn,Immich,Invidious,InvoiceNinja,InvoiceShelf,Kanboard,Keila,KillBill,KillBillAPI,Langfuse,Linkwarden,Mastodon,Matomo,Matrix,Mealie,MeshCentral,Metabase,MindsDB,MintHCM,n8n,Nextcloud,Odoo,Ombi,OpenProject,Paperless,Pastefy,PeerTube,Penpot,PhotoPrism,Piped,Pixelfed,Rallly,Revolt,Shlink,SpeedtestTrackerLocal,SpeedtestTrackerVPN,StandardNotes,Twenty,Vaultwarden,Wallabag,Wekan,Wikijs,WordPress,Yamtrack,Zammad,Zulip,Taiga,OpenSign,DocuSeal,ControlR,Akaunting,Axelor,Langflow,Firecrawl,LibreChat,OpenWebUI,Khoj,LobeChat,RAGFlow,Dify,MindsDB,WaterCrawl,Flowise,NocoDB,Ente,Morphic,DocsGPT,Memos,Speakr,Monica,AFFiNE,Joplin,Superset,LiteLLM,Langfuse,Skyvern,Wger,WorkoutCool,SuiteCRM,HedgeDoc,BasicMemory,Cognee,LightRAG,mdCollab,SecretSanta,CalDiy,Kimai,Chatwoot
 LABEL_ActivePieces=ActivePieces
 ENGINE_ActivePieces=postgres@dbgate-plugin-postgres
 SERVER_ActivePieces=activepieces-db
@@ -135843,6 +137948,20 @@ DATABASE_CalDiy=CALDIY_DATABASE_NAME
 USER_CalDiy=CALDIY_DATABASE_USER
 PASSWORD_CalDiy=CALDIY_DATABASE_USER_PASSWORD
 PORT_CalDiy=5432
+LABEL_Kimai=Kimai
+ENGINE_Kimai=mysql@dbgate-plugin-mysql
+SERVER_Kimai=kimai-db
+DATABASE_Kimai=KIMAI_DATABASE_NAME
+USER_Kimai=KIMAI_DATABASE_USER
+PASSWORD_Kimai=KIMAI_DATABASE_USER_PASSWORD
+PORT_Kimai=3306
+LABEL_Chatwoot=Chatwoot
+ENGINE_Chatwoot=postgres@dbgate-plugin-postgres
+SERVER_Chatwoot=chatwoot-db
+DATABASE_Chatwoot=CHATWOOT_DATABASE_NAME
+USER_Chatwoot=CHATWOOT_DATABASE_USER
+PASSWORD_Chatwoot=CHATWOOT_DATABASE_USER_PASSWORD
+PORT_Chatwoot=5432
 EOFMT
 #DBGATE_OUTPUT_CONFIG_ENV_END
 }
@@ -136774,6 +138893,22 @@ SQLPAD_CONNECTIONS__caldiy__username=$CALDIY_DATABASE_USER
 SQLPAD_CONNECTIONS__caldiy__password=$CALDIY_DATABASE_USER_PASSWORD
 SQLPAD_CONNECTIONS__caldiy__multiStatementTransactionEnabled='false'
 SQLPAD_CONNECTIONS__caldiy__idleTimeoutSeconds=900
+SQLPAD_CONNECTIONS__kimai__name=Kimai
+SQLPAD_CONNECTIONS__kimai__driver=mysql
+SQLPAD_CONNECTIONS__kimai__host=kimai-db
+SQLPAD_CONNECTIONS__kimai__database=$KIMAI_DATABASE_NAME
+SQLPAD_CONNECTIONS__kimai__username=$KIMAI_DATABASE_USER
+SQLPAD_CONNECTIONS__kimai__password=$KIMAI_DATABASE_USER_PASSWORD
+SQLPAD_CONNECTIONS__kimai__multiStatementTransactionEnabled='false'
+SQLPAD_CONNECTIONS__kimai__idleTimeoutSeconds=900
+SQLPAD_CONNECTIONS__chatwoot__name=Chatwoot
+SQLPAD_CONNECTIONS__chatwoot__driver=postgres
+SQLPAD_CONNECTIONS__chatwoot__host=chatwoot-db
+SQLPAD_CONNECTIONS__chatwoot__database=$CHATWOOT_DATABASE_NAME
+SQLPAD_CONNECTIONS__chatwoot__username=$CHATWOOT_DATABASE_USER
+SQLPAD_CONNECTIONS__chatwoot__password=$CHATWOOT_DATABASE_USER_PASSWORD
+SQLPAD_CONNECTIONS__chatwoot__multiStatementTransactionEnabled='false'
+SQLPAD_CONNECTIONS__chatwoot__idleTimeoutSeconds=900
 EOFSP
 #SQLPAD_OUTPUT_CONFIG_ENV_END
 }
