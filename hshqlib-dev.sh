@@ -102395,7 +102395,8 @@ function performUpdateOpenWebUI()
       image_update_map[3]="mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged,mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged"
       image_update_map[4]="ghcr.io/open-webui/open-terminal:0.17.4,ghcr.io/open-webui/open-terminal:0.17.7"
       image_update_map[5]="ghcr.io/open-webui/mcpo:main,ghcr.io/open-webui/mcpo:main"
-      image_update_map[6]="hshq/openwebui-mcp:v1,hshq/openwebui-mcp:v1"
+      image_update_map[6]="ghcr.io/open-webui/pipelines:main,ghcr.io/open-webui/pipelines:main"
+      image_update_map[7]="hshq/openwebui-mcp:v1,hshq/openwebui-mcp:v1"
     ;;
     8)
       newVer=v9
@@ -102406,7 +102407,8 @@ function performUpdateOpenWebUI()
       image_update_map[3]="mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged,mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged"
       image_update_map[4]="ghcr.io/open-webui/open-terminal:0.17.7,ghcr.io/open-webui/open-terminal:0.19.4"
       image_update_map[5]="ghcr.io/open-webui/mcpo:main,ghcr.io/open-webui/mcpo:main"
-      image_update_map[6]="hshq/openwebui-mcp:v1,hshq/openwebui-mcp:v1"
+      image_update_map[6]="ghcr.io/open-webui/pipelines:main,ghcr.io/open-webui/pipelines:main"
+      image_update_map[7]="hshq/openwebui-mcp:v1,hshq/openwebui-mcp:v1"
       upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing true mfUpdateOpenWebUIV9
       perform_update_report="${perform_update_report}$stack_upgrade_report"
       return
@@ -102420,7 +102422,8 @@ function performUpdateOpenWebUI()
       image_update_map[3]="mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged,mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged"
       image_update_map[4]="ghcr.io/open-webui/open-terminal:0.19.4,ghcr.io/open-webui/open-terminal:0.19.4"
       image_update_map[5]="ghcr.io/open-webui/mcpo:main,ghcr.io/open-webui/mcpo:main"
-      image_update_map[6]="hshq/openwebui-mcp:v1,hshq/openwebui-mcp:v1"
+      image_update_map[6]="ghcr.io/open-webui/pipelines:main,ghcr.io/open-webui/pipelines:main"
+      image_update_map[7]="hshq/openwebui-mcp:v1,hshq/openwebui-mcp:v1"
     ;;
     *)
       is_upgrade_error=true
