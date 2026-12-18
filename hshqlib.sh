@@ -1,5 +1,5 @@
 #!/bin/bash
-HSHQ_LIB_SCRIPT_VERSION=254
+HSHQ_LIB_SCRIPT_VERSION=255
 LOG_LEVEL=info
 
 # Copyright (C) 2023 HomeServerHQ <drdoug@homeserverhq.com>
@@ -21472,6 +21472,12 @@ function checkUpdateVersion()
     HSHQ_VERSION=254
     updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
   fi
+  if [ $HSHQ_VERSION -lt 255 ]; then
+    echo "Updating to Version 255..."
+    version255Update
+    HSHQ_VERSION=255
+    updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
+  fi
   if [ $HSHQ_VERSION -lt $HSHQ_LIB_SCRIPT_VERSION ]; then
     echo "Updating to Version $HSHQ_LIB_SCRIPT_VERSION..."
     HSHQ_VERSION=$HSHQ_LIB_SCRIPT_VERSION
@@ -24972,6 +24978,11 @@ function version254Update()
     write: 32768' $HSHQ_STACKS_DIR/authelia/config/configuration.yml
     docker container restart authelia > /dev/null 2>&1
   fi
+  updateCrowdSecExceptions
+}
+
+function version255Update()
+{
   updateCrowdSecExceptions
 }
 
@@ -30912,7 +30923,8 @@ EOFAU
   newuser_mealie_api_key=$(addPrimaryUserMealie "$addPUUID" "${addPUFirstName} ${addPULastName}" $addPUEmailAddress false)
   newuser_presenton_api_key=$(addPrimaryUserPresenton "$addPUUID" "$addPUPassword")
   newuser_twenty_api_key=$(addPrimaryUserTwenty "$addPUUID" "$addPUEmailAddress" "$addPUPassword" "$addPUFirstName" "$addPULastName" "$newuser_mailu_app_password" "$newuser_nextcloud_app_password")
-  addPrimaryUserCalDiy "$addPUUID" "$addPUEmailAddress" "$addPUPassword" "${addPUFirstName} ${addPULastName}" false "$addPUUID" "$newuser_nextcloud_app_password"
+  newuser_caldiy_api_key="cal_$(openssl rand -hex 16)"
+  addPrimaryUserCalDiy "$addPUUID" "$addPUEmailAddress" "$addPUPassword" "${addPUFirstName} ${addPULastName}" false "$addPUUID" "$newuser_nextcloud_app_password" "$newuser_caldiy_api_key"
   newuser_kimai_api_key=$(openssl rand -hex 32)
   addPrimaryUserKimai "$addPUUID" "$addPUEmailAddress" "$addPUFirstName" "$addPULastName" "$newuser_kimai_api_key"
   addPrimaryUserChatwoot "$addPUFirstName $addPULastName" "$addPUEmailAddress" "$addPUPassword"
@@ -30970,7 +30982,8 @@ EOFIM
         --arg biblecr_api_key "$BIBLECR_API_KEY" \
         --arg kimai_api_key "$newuser_kimai_api_key" \
         --arg chatwoot_api_key "$newuser_chatwoot_api_key" \
-        '{immich_api_key: $immich_api_key, nextcloud_api_key: $nextcloud_api_key, paperless_api_key: $paperless_api_key, opennotebook_api_key: $opennotebook_api_key, linkwarden_api_key: $linkwarden_api_key, hedgedoc_api_key: $hedgedoc_api_key, mealie_api_key: $mealie_api_key, presenton_api_key: $presenton_api_key, twenty_api_key: $twenty_api_key, ragflow_api_key: $ragflow_api_key, biblecr_api_key: $biblecr_api_key, kimai_api_key: $kimai_api_key, chatwoot_api_key: $chatwoot_api_key}')
+        --arg caldiy_api_key "$newuser_caldiy_api_key" \
+        '{immich_api_key: $immich_api_key, nextcloud_api_key: $nextcloud_api_key, paperless_api_key: $paperless_api_key, opennotebook_api_key: $opennotebook_api_key, linkwarden_api_key: $linkwarden_api_key, hedgedoc_api_key: $hedgedoc_api_key, mealie_api_key: $mealie_api_key, presenton_api_key: $presenton_api_key, twenty_api_key: $twenty_api_key, ragflow_api_key: $ragflow_api_key, biblecr_api_key: $biblecr_api_key, kimai_api_key: $kimai_api_key, chatwoot_api_key: $chatwoot_api_key, caldiy_api_key: $caldiy_api_key}')
     curl -s -X POST "https://$SUB_OPENWEBUI_APP.$HOMESERVER_DOMAIN/api/v1/tools/id/mcpkeyvault_tool/valves/user/update" -H "Authorization: Bearer $OPENWEBUI_PU_API_KEY" -H "Content-Type: application/json" -d "$jsonbody" > /dev/null 2>&1
     docker exec openwebui-db bash -lc "PGPASSWORD=\"\$POSTGRES_PASSWORD\" psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -v ON_ERROR_STOP=1 -c \"INSERT INTO access_grant (id, resource_type, resource_id, principal_type, principal_id, permission, created_at) VALUES (gen_random_uuid()::text, 'knowledge', '$AUTOKB_PKB_REMOTE_TARGET_ID', 'user', '$OPENWEBUI_PU_UUID', 'read', EXTRACT(EPOCH FROM NOW())::bigint);\""
   fi
@@ -31846,7 +31859,7 @@ function addPrimaryUserCalDiy()
   if [ $? -ne 0 ]; then
     return
   fi
-  local container username email password admin name timezone default_location default_conferencing_app nextcloud_username nextcloud_app_password nextcloud_url nextcloud_calendar connect_caldav nextcloud_config_error jitsi_url jitsi_path_pattern connect_jitsi talk_host talk_username talk_app_password talk_pattern connect_talk talk_config_error payload js status i
+  local container username email password admin name timezone default_location default_conferencing_app nextcloud_username nextcloud_app_password nextcloud_url nextcloud_calendar connect_caldav nextcloud_config_error jitsi_url jitsi_path_pattern connect_jitsi talk_host talk_username talk_app_password talk_pattern connect_talk talk_config_error payload js status i mcp_api_key
   username="${1:-}"
   email="${2:-}"
   password="${3:-}"
@@ -31854,6 +31867,7 @@ function addPrimaryUserCalDiy()
   admin="${5:-false}"
   nextcloud_username="${6:-}"
   nextcloud_app_password="${7:-}"
+  mcp_api_key="${8:-}"
   nexcloud_host="https://$SUB_NEXTCLOUD.$HOMESERVER_DOMAIN"
   nextcloud_url="${nexcloud_host}/remote.php/dav"
   nextcloud_calendar="Personal"
@@ -31897,8 +31911,8 @@ function addPrimaryUserCalDiy()
   else
     connect_talk=false
   fi
-  if [ -z "$username" ] || [ -z "$email" ] || [ -z "$password" ]; then
-    echo "usage: caldiy_provision_user <username> <email> <password> <admin:true|false> [name] [timezone] [nextcloud_username] [nextcloud_app_password] [nextcloud_url] [nextcloud_calendar]" >&2
+  if [ -z "$username" ] || [ -z "$email" ] || [ -z "$password" ] || [ -z "$mcp_api_key" ]; then
+    echo "usage: caldiy_provision_user <username> <email> <password> <admin:true|false> [name] [timezone] [nextcloud_username] [nextcloud_app_password] [mcp_api_key]" >&2
     return 2
   fi
   admin=$(printf '%s' "$admin" | tr '[:upper:]' '[:lower:]')
@@ -31930,13 +31944,14 @@ function addPrimaryUserCalDiy()
     timezone=$(docker exec "caldiy-app" printenv TZ 2>/dev/null || true)
   fi
   timezone="${timezone:-UTC}"
-  payload=$(printf '%s\0' "$username" "$email" "$password" "$admin" "$name" "$timezone" "$default_location" "$default_conferencing_app" "$nextcloud_username" "$nextcloud_app_password" "$nextcloud_url" "$nextcloud_calendar" "$connect_caldav" "$nextcloud_config_error" "$jitsi_url" "$jitsi_path_pattern" "$connect_jitsi" "$talk_host" "$talk_username" "$talk_app_password" "$talk_pattern" "$connect_talk" "$talk_config_error" | base64 | tr -d '\n')
+  payload=$(printf '%s\0' "$username" "$email" "$password" "$admin" "$name" "$timezone" "$default_location" "$default_conferencing_app" "$nextcloud_username" "$nextcloud_app_password" "$nextcloud_url" "$nextcloud_calendar" "$connect_caldav" "$nextcloud_config_error" "$jitsi_url" "$jitsi_path_pattern" "$connect_jitsi" "$talk_host" "$talk_username" "$talk_app_password" "$talk_pattern" "$connect_talk" "$talk_config_error" "$mcp_api_key" | base64 | tr -d '\n')
   read -r -d '' js <<'NODE' || true
 const { prisma } = require("@calcom/prisma");
 const bcrypt = require("bcryptjs");
 const { symmetricEncrypt, symmetricDecrypt } = require("@calcom/lib/crypto");
+const crypto = require("node:crypto");
 const raw = Buffer.from(require("fs").readFileSync(0, "utf8"), "base64").toString("utf8");
-const [inputUsername, inputEmail, inputPassword, inputAdmin, inputName, inputTimeZone, inputLocation, inputDefaultApp, inputNcUsername, inputNcPassword, inputNcUrl, inputNcCalendar, inputNcConnect, inputNcConfigError, inputJitsiUrl, inputJitsiPathPattern, inputJitsiConnect, inputTalkHost, inputTalkUsername, inputTalkPassword, inputTalkPattern, inputTalkConnect, inputTalkConfigError] = raw.split("\0");
+const [inputUsername, inputEmail, inputPassword, inputAdmin, inputName, inputTimeZone, inputLocation, inputDefaultApp, inputNcUsername, inputNcPassword, inputNcUrl, inputNcCalendar, inputNcConnect, inputNcConfigError, inputJitsiUrl, inputJitsiPathPattern, inputJitsiConnect, inputTalkHost, inputTalkUsername, inputTalkPassword, inputTalkPattern, inputTalkConnect, inputTalkConfigError, inputMcpApiKey] = raw.split("\0");
 const admin = inputAdmin === "true";
 const email = inputEmail.trim().toLowerCase();
 const slugify = (value) => value.toLowerCase().trim().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^.\p{L}\p{N}\p{Zs}]+/gu, "-").replace(/[\s_#]+/g, "-").replace(/^-+/, "").replace(/\.{2,}/g, ".").replace(/^\.+/, "").replace(/-+/g, "-").replace(/-+$/, "").replace(/\.*$/, "");
@@ -31953,6 +31968,11 @@ const fail = (message) => { throw new Error(message); };
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail("invalid email");
     if (!passwordOk(inputPassword, admin)) fail(admin ? "admin password must be at least 15 characters and include upper, lower and a digit" : "password must be at least 7 characters and include upper, lower and a digit");
     try { new Intl.DateTimeFormat("en", { timeZone }); } catch { fail("invalid timezone: " + timeZone); }
+    const apiKeyPrefix = process.env.API_KEY_PREFIX ?? "cal_";
+    if (!inputMcpApiKey.startsWith(apiKeyPrefix)) fail("MCP API key must start with " + apiKeyPrefix);
+    const rawApiKey = inputMcpApiKey.slice(apiKeyPrefix.length);
+    if (!/^[0-9a-f]{32}$/.test(rawApiKey)) fail("MCP API key must be " + apiKeyPrefix + " followed by 32 lowercase hex characters");
+    const hashedApiKey = crypto.createHash("sha256").update(rawApiKey).digest("hex");
     const jitsiConnect = inputJitsiConnect === "true";
     let jitsiUrl = (inputJitsiUrl || "").trim().replace(/\/+$/, "");
     const jitsiPathPattern = (inputJitsiPathPattern || "").trim() || "cal-{uuid}";
@@ -32064,6 +32084,7 @@ const fail = (message) => { throw new Error(message); };
         if (!jitsiCredential) jitsiCredential = await tx.credential.create({ data: { type: "jitsi_video", appId: "jitsi", key: {}, userId: user.id, invalid: false }, select: { id: true } });
         jitsi = { credentialId: jitsiCredential.id, host: jitsiUrl, pathPattern: jitsiPathPattern };
       }
+      await tx.apiKey.create({ data: { id: crypto.randomUUID(), userId: user.id, note: "MCP", expiresAt: null, hashedKey: hashedApiKey } });
       return { id: user.id, username: user.username, email: user.email, role: user.role, scheduleId: schedule.id };
     });
     let caldav = null;
@@ -32130,7 +32151,6 @@ const fail = (message) => { throw new Error(message); };
       }
     }
     const nextcloudTalk = talkCredentialId ? { credentialId: talkCredentialId, host: talkUrl, pattern: talkPattern } : null;
-    console.log(JSON.stringify({ ...result, defaultConferencingApp: defaultAppSlug, jitsi, nextcloudTalk, nextcloudTalkError: talkError, caldav, caldavError }));
   } catch (error) {
     console.error("provision failed: " + (error instanceof Error ? error.message : String(error)));
     process.exitCode = 1;
@@ -32775,8 +32795,8 @@ function loadPinnedDockerImages()
   IMG_CRAWL4AI_APP=ghcr.io/homeserverhq/crawl4ai:v0.9.5
   IMG_CRAWL4AI_PROXY=ghcr.io/homeserverhq/crawl4ai-proxy:v0.1
   IMG_OLLAMA_SERVER=mirror.gcr.io/ollama/ollama:0.20.5
-  IMG_OPENWEBUI_APP=ghcr.io/homeserverhq/open-webui:v0.13.3
-  IMG_OPENWEBUI_OPENTERMINAL=ghcr.io/open-webui/open-terminal:0.17.7
+  IMG_OPENWEBUI_APP=ghcr.io/homeserverhq/open-webui:v0.14.2
+  IMG_OPENWEBUI_OPENTERMINAL=ghcr.io/open-webui/open-terminal:0.19.4
   IMG_OPENWEBUI_MCPO=ghcr.io/open-webui/mcpo:main
   IMG_OPENWEBUI_PIPELINES=ghcr.io/open-webui/pipelines:main
   IMG_OPENWEBUI_MCP=hshq/openwebui-mcp:v1
@@ -32889,8 +32909,9 @@ function loadPinnedDockerImages()
   IMG_MDCOLLAB_MCP=ghcr.io/homeserverhq/mdcollab-mcp:v3.0
   IMG_HALOSPEAK_APP=hshq/halospeak:v3.0
   IMG_SECRETSANTA_APP=hshq/secretsanta:v1
-  IMG_CALDIY_APP=ghcr.io/homeserverhq/cal.diy-app:v6.2.0.1
-  IMG_CALDIY_API=ghcr.io/homeserverhq/cal.diy-api:v6.2.0.1
+  IMG_CALDIY_APP=ghcr.io/homeserverhq/cal.diy-app:v6.2.0
+  IMG_CALDIY_API=ghcr.io/homeserverhq/cal.diy-api:v6.2.0
+  IMG_CALDIY_MCP=ghcr.io/homeserverhq/caldiy-mcp:v1.0
   IMG_BIBLECR_APP=ghcr.io/homeserverhq/bible-cross-references-app:v0.1
   IMG_BIBLECR_MCP=ghcr.io/homeserverhq/bible-cross-references-mcp:v0.1
   IMG_ARTCRAFT_APP=mirror.gcr.io/linuxserver/craft-apps:v0.24.6-ls28
@@ -33163,7 +33184,7 @@ function getScriptStackVersion()
     ollama)
       echo "v2" ;;
     openwebui)
-      echo "v8" ;;
+      echo "v9" ;;
     khoj)
       echo "v1" ;;
     lobechat)
@@ -33279,7 +33300,7 @@ function getScriptStackVersion()
     secretsanta)
       echo "v1" ;;
     caldiy)
-      echo "v1" ;;
+      echo "v2" ;;
     biblecr)
       echo "v1" ;;
     artcraft)
@@ -33646,6 +33667,7 @@ function pullDockerImages()
   buildOrPullImage $IMG_SECRETSANTA_APP
   buildOrPullImage $IMG_CALDIY_APP
   buildOrPullImage $IMG_CALDIY_API
+  buildOrPullImage $IMG_CALDIY_MCP
   buildOrPullImage $IMG_BIBLECR_APP
   buildOrPullImage $IMG_BIBLECR_MCP
   buildOrPullImage $IMG_ARTCRAFT_APP
@@ -35920,6 +35942,7 @@ CALDIY_INIT_ENV=true
 CALDIY_ADMIN_USERNAME=
 CALDIY_ADMIN_EMAIL_ADDRESS=
 CALDIY_ADMIN_PASSWORD=
+CALDIY_ADMIN_API_KEY=
 CALDIY_DATABASE_NAME=
 CALDIY_DATABASE_USER=
 CALDIY_DATABASE_USER_PASSWORD=
@@ -41213,6 +41236,10 @@ function initServicesCredentials()
     CALDIY_ADMIN_PASSWORD=$(pwgen -c -n 32 1)
     updateConfigVar CALDIY_ADMIN_PASSWORD $CALDIY_ADMIN_PASSWORD
   fi
+  if [ -z "$CALDIY_ADMIN_API_KEY" ]; then
+    CALDIY_ADMIN_API_KEY="cal_$(openssl rand -hex 16)"
+    updateConfigVar CALDIY_ADMIN_API_KEY $CALDIY_ADMIN_API_KEY
+  fi
   if [ -z "$CALDIY_DATABASE_NAME" ]; then
     CALDIY_DATABASE_NAME=caldiydb
     updateConfigVar CALDIY_DATABASE_NAME $CALDIY_DATABASE_NAME
@@ -46062,6 +46089,9 @@ function getScriptImageByContainerName()
     "caldiy-redis")
       container_image=mirror.gcr.io/valkey/valkey:alpine3.23
       ;;
+    "caldiy-mcp")
+      container_image=$IMG_CALDIY_MCP
+      ;;
     "biblecr-app")
       container_image=$IMG_BIBLECR_APP
       ;;
@@ -46408,6 +46438,7 @@ function checkAddAllNewSvcs()
   checkAddVarsToServiceConfig "SysUtils" "ALLOY_ADMIN_USERNAME=,ALLOY_ADMIN_PASSWORD=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "LightRAG" "LIGHTRAG_NEO4J_DATABASE=,LIGHTRAG_NEO4J_USER=,LIGHTRAG_NEO4J_PASSWORD=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "LiteLLM" "LITELLM_AUTH_KEY=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "CalDiy" "CALDIY_ADMIN_API_KEY=" $CONFIG_FILE false
   initServicesCredentials
 }
 
@@ -101892,17 +101923,28 @@ function installOpenWebUI()
   inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
   inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
   inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
-  inner_block=$inner_block">>>>import $CADDY_SNIPPET_BASEHEADER\n"
-  inner_block=$inner_block">>>>import $CADDY_SNIPPET_SAFEHEADERCORSAUTOMATED\n"
+  inner_block=$inner_block">>>>@owuiArtifacts path /api/v1/artifacts/view/*\n"
   inner_block=$inner_block">>>>@owuiFiles path /api/v1/files/*/content\n"
-  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RELAXEDCSP\n"
-  inner_block=$inner_block">>>>#OWUI_FILES_REPLACE_LINE_1\n"
-  inner_block=$inner_block">>>>#OWUI_FILES_REPLACE_LINE_2\n"
-  inner_block=$inner_block">>>>#OWUI_FILES_REPLACE_LINE_3\n"
-  inner_block=$inner_block">>>>handle @subnet {\n"
-  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
-  inner_block=$inner_block">>>>>>reverse_proxy http://openwebui-app:8080 {\n"
-  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>handle @owuiArtifacts {\n"
+  inner_block=$inner_block">>>>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>>>reverse_proxy http://openwebui-app:8080 {\n"
+  inner_block=$inner_block">>>>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>>>}\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>handle {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_BASEHEADER\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_SAFEHEADERCORSAUTOMATED\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_RELAXEDCSP\n"
+  inner_block=$inner_block">>>>>>#OWUI_FILES_REPLACE_LINE_1\n"
+  inner_block=$inner_block">>>>>>#OWUI_FILES_REPLACE_LINE_2\n"
+  inner_block=$inner_block">>>>>>#OWUI_FILES_REPLACE_LINE_3\n"
+  inner_block=$inner_block">>>>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>>>reverse_proxy http://openwebui-app:8080 {\n"
+  inner_block=$inner_block">>>>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>>>}\n"
   inner_block=$inner_block">>>>>>}\n"
   inner_block=$inner_block">>>>}\n"
   inner_block=$inner_block">>>>respond 404\n"
@@ -102353,18 +102395,35 @@ function performUpdateOpenWebUI()
       image_update_map[3]="mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged,mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged"
       image_update_map[4]="ghcr.io/open-webui/open-terminal:0.17.4,ghcr.io/open-webui/open-terminal:0.17.7"
       image_update_map[5]="ghcr.io/open-webui/mcpo:main,ghcr.io/open-webui/mcpo:main"
-      image_update_map[6]="hshq/openwebui-mcp:v1,hshq/openwebui-mcp:v1"
+      image_update_map[6]="ghcr.io/open-webui/pipelines:main,ghcr.io/open-webui/pipelines:main"
+      image_update_map[7]="hshq/openwebui-mcp:v1,hshq/openwebui-mcp:v1"
     ;;
     8)
-      newVer=v8
+      newVer=v9
       curImageList=mirror.gcr.io/postgres:16.9-bookworm,ghcr.io/homeserverhq/open-webui:v0.13.3,mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged,ghcr.io/open-webui/open-terminal:0.17.7,ghcr.io/open-webui/mcpo:main,ghcr.io/open-webui/pipelines:main,hshq/openwebui-mcp:v1
       image_update_map[0]="mirror.gcr.io/postgres:16.9-bookworm,mirror.gcr.io/postgres:16.9-bookworm"
-      image_update_map[1]="ghcr.io/homeserverhq/open-webui:v0.13.3,ghcr.io/homeserverhq/open-webui:v0.13.3"
+      image_update_map[1]="ghcr.io/homeserverhq/open-webui:v0.13.3,ghcr.io/homeserverhq/open-webui:v0.14.2"
       image_update_map[2]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
       image_update_map[3]="mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged,mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged"
-      image_update_map[4]="ghcr.io/open-webui/open-terminal:0.17.7,ghcr.io/open-webui/open-terminal:0.17.7"
+      image_update_map[4]="ghcr.io/open-webui/open-terminal:0.17.7,ghcr.io/open-webui/open-terminal:0.19.4"
       image_update_map[5]="ghcr.io/open-webui/mcpo:main,ghcr.io/open-webui/mcpo:main"
-      image_update_map[6]="hshq/openwebui-mcp:v1,hshq/openwebui-mcp:v1"
+      image_update_map[6]="ghcr.io/open-webui/pipelines:main,ghcr.io/open-webui/pipelines:main"
+      image_update_map[7]="hshq/openwebui-mcp:v1,hshq/openwebui-mcp:v1"
+      upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing true mfUpdateOpenWebUIV9
+      perform_update_report="${perform_update_report}$stack_upgrade_report"
+      return
+    ;;
+    9)
+      newVer=v9
+      curImageList=mirror.gcr.io/postgres:16.9-bookworm,ghcr.io/homeserverhq/open-webui:v0.14.2,mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged,ghcr.io/open-webui/open-terminal:0.19.4,ghcr.io/open-webui/mcpo:main,ghcr.io/open-webui/pipelines:main,hshq/openwebui-mcp:v1
+      image_update_map[0]="mirror.gcr.io/postgres:16.9-bookworm,mirror.gcr.io/postgres:16.9-bookworm"
+      image_update_map[1]="ghcr.io/homeserverhq/open-webui:v0.14.2,ghcr.io/homeserverhq/open-webui:v0.14.2"
+      image_update_map[2]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
+      image_update_map[3]="mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged,mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged"
+      image_update_map[4]="ghcr.io/open-webui/open-terminal:0.19.4,ghcr.io/open-webui/open-terminal:0.19.4"
+      image_update_map[5]="ghcr.io/open-webui/mcpo:main,ghcr.io/open-webui/mcpo:main"
+      image_update_map[6]="ghcr.io/open-webui/pipelines:main,ghcr.io/open-webui/pipelines:main"
+      image_update_map[7]="hshq/openwebui-mcp:v1,hshq/openwebui-mcp:v1"
     ;;
     *)
       is_upgrade_error=true
@@ -103087,6 +103146,47 @@ networks:
       driver: default
 
 EOFMT
+}
+
+function mfUpdateOpenWebUIV9()
+{
+  inner_block=""
+  inner_block=$inner_block">>https://$SUB_OPENWEBUI_APP.$HOMESERVER_DOMAIN {\n"
+  inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
+  inner_block=$inner_block">>>>@owuiArtifacts path /api/v1/artifacts/view/*\n"
+  inner_block=$inner_block">>>>@owuiFiles path /api/v1/files/*/content\n"
+  inner_block=$inner_block">>>>handle @owuiArtifacts {\n"
+  inner_block=$inner_block">>>>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>>>reverse_proxy http://openwebui-app:8080 {\n"
+  inner_block=$inner_block">>>>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>>>}\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>handle {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_BASEHEADER\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_SAFEHEADERCORSAUTOMATED\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_RELAXEDCSP\n"
+  inner_block=$inner_block">>>>>>#OWUI_FILES_REPLACE_LINE_1\n"
+  inner_block=$inner_block">>>>>>#OWUI_FILES_REPLACE_LINE_2\n"
+  inner_block=$inner_block">>>>>>#OWUI_FILES_REPLACE_LINE_3\n"
+  inner_block=$inner_block">>>>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>>>reverse_proxy http://openwebui-app:8080 {\n"
+  inner_block=$inner_block">>>>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>>>}\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>respond 404\n"
+  inner_block=$inner_block">>}"
+  updateCaddyBlocks $SUB_OPENWEBUI_APP $MANAGETLS_OPENWEBUI_APP "$is_integrate_hshq" $NETDEFAULT_OPENWEBUI_APP "$inner_block"
+  # Special Case Replacement
+  sed -i "s/#OWUI_FILES_REPLACE_LINE_1/header @owuiFiles >-X-Content-Type-Options/" $HSHQ_STACKS_DIR/caddy-common/snippets/svcs.snip
+  sed -i "s/#OWUI_FILES_REPLACE_LINE_2/header @owuiFiles >Content-Disposition \"inline\"/" $HSHQ_STACKS_DIR/caddy-common/snippets/svcs.snip
+  sed -i "s/#OWUI_FILES_REPLACE_LINE_3/header @owuiFiles >Cache-Control \"no-store, no-cache, must-revalidate, max-age=0\"/" $HSHQ_STACKS_DIR/caddy-common/snippets/svcs.snip
+  restartAllCaddyContainers
 }
 
 # Khoj
@@ -119741,6 +119841,7 @@ services:
     env_file: stack.env
     security_opt:
       - no-new-privileges:true
+    pull_policy: always
     networks:
       - int-opencode-net
       - dock-aipriv-net
@@ -120097,6 +120198,7 @@ services:
     env_file: stack.env
     security_opt:
       - no-new-privileges:true
+    pull_policy: always
     networks:
       - int-opencode-net
       - dock-aipriv-net
@@ -126356,6 +126458,10 @@ function installCalDiy()
   if [ $? -ne 0 ]; then
     return 1
   fi
+  buildOrPullImage $(getScriptImageByContainerName caldiy-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
   set -e
   mkdir $HSHQ_STACKS_DIR/caldiy
   mkdir $HSHQ_STACKS_DIR/caldiy/db
@@ -126389,7 +126495,8 @@ function installCalDiy()
     updateConfigVar CALDIY_INIT_ENV $CALDIY_INIT_ENV
   fi
   sleep 3
-  addPrimaryUserCalDiy "$CALDIY_ADMIN_USERNAME" "$CALDIY_ADMIN_EMAIL_ADDRESS" "$CALDIY_ADMIN_PASSWORD" "$(getAdminEmailName) Cal.diy" true "$NEXTCLOUD_ADMIN_USERNAME" "$NEXTCLOUD_ADMIN_APP_PASSWORD"
+  addMCPServerLiteLLM "caldiy" "cald" "http://caldiy-mcp:80/mcp" http none ""
+  addPrimaryUserCalDiy "$CALDIY_ADMIN_USERNAME" "$CALDIY_ADMIN_EMAIL_ADDRESS" "$CALDIY_ADMIN_PASSWORD" "$(getAdminEmailName) Cal.diy" true "$NEXTCLOUD_ADMIN_USERNAME" "$NEXTCLOUD_ADMIN_APP_PASSWORD" "$CALDIY_ADMIN_API_KEY"
   addReadOnlyUserToDatabase CalDiy postgres caldiy-db $CALDIY_DATABASE_NAME $CALDIY_DATABASE_USER $CALDIY_DATABASE_USER_PASSWORD $HSHQ_STACKS_DIR/caldiy/dbexport $CALDIY_DATABASE_READONLYUSER $CALDIY_DATABASE_READONLYUSER_PASSWORD
   if [ -z "$FMLNAME_CALDIY_APP" ]; then
     set +e
@@ -126474,6 +126581,7 @@ services:
     env_file: stack.env
     security_opt:
       - no-new-privileges:true
+    pull_policy: always
     depends_on:
       - caldiy-db
       - caldiy-redis
@@ -126568,6 +126676,7 @@ services:
     env_file: stack.env
     security_opt:
       - no-new-privileges:true
+    pull_policy: always
     depends_on:
       - caldiy-db
       - caldiy-redis
@@ -126575,6 +126684,23 @@ services:
       - int-caldiy-net
       - dock-ext-net
       - dock-internalmail-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  caldiy-mcp:
+    image: $(getScriptImageByContainerName caldiy-mcp)
+    container_name: caldiy-mcp
+    hostname: caldiy-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    pull_policy: always
+    networks:
+      - int-caldiy-net
+      - dock-aipriv-net
     volumes:
       - /etc/ssl/certs:/etc/ssl/certs:ro
       - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
@@ -126673,6 +126799,10 @@ NEXT_PUBLIC_WEBSITE_PRIVACY_POLICY_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAI
 CALDIY_JITSI_URL=https://$SUB_JITSI.$HOMESERVER_DOMAIN
 CALDIY_JITSI_PATH_PATTERN=cal-{uuid}
 CALDIY_DEFAULT_LOCATION=integrations:jitsi
+CALDIY_BASE_URL=http://caldiy-api:80
+MCP_SERVER_PORT=80
+ALLOW_ALL_AGGREGATE=false
+IS_STATEFUL=false
 EOFMT
 }
 
@@ -126684,12 +126814,29 @@ function performUpdateCalDiy()
   # The current version is included as a placeholder for when the next version arrives.
   case "$perform_stack_ver" in
     1)
-      newVer=v1
+      newVer=v2
       curImageList=mirror.gcr.io/postgres:17.6,ghcr.io/homeserverhq/cal.diy-app:v6.2.0.1,ghcr.io/homeserverhq/cal.diy-api:v6.2.0.1,mirror.gcr.io/valkey/valkey:alpine3.23
       image_update_map[0]="mirror.gcr.io/postgres:17.6,mirror.gcr.io/postgres:17.6"
-      image_update_map[1]="ghcr.io/homeserverhq/cal.diy-app:v6.2.0.1,ghcr.io/homeserverhq/cal.diy-app:v6.2.0.1"
-      image_update_map[2]="ghcr.io/homeserverhq/cal.diy-api:v6.2.0.1,ghcr.io/homeserverhq/cal.diy-api:v6.2.0.1"
+      image_update_map[1]="ghcr.io/homeserverhq/cal.diy-app:v6.2.0.1,ghcr.io/homeserverhq/cal.diy-app:v6.2.0"
+      image_update_map[2]="ghcr.io/homeserverhq/cal.diy-api:v6.2.0.1,ghcr.io/homeserverhq/cal.diy-api:v6.2.0"
       image_update_map[3]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
+      pullImage $(getScriptImageByContainerName caldiy-mcp)
+      if [ $? -ne 0 ]; then
+        echo "ERROR: There was a problem downloading the caldiy-mcp image."
+        return 1
+      fi
+      upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing true mfUpdateCalDiyV2
+      perform_update_report="${perform_update_report}$stack_upgrade_report"
+      return
+    ;;
+    2)
+      newVer=v2
+      curImageList=mirror.gcr.io/postgres:17.6,ghcr.io/homeserverhq/cal.diy-app:v6.2.0,ghcr.io/homeserverhq/cal.diy-api:v6.2.0,mirror.gcr.io/valkey/valkey:alpine3.23,ghcr.io/homeserverhq/caldiy-mcp:v1.0
+      image_update_map[0]="mirror.gcr.io/postgres:17.6,mirror.gcr.io/postgres:17.6"
+      image_update_map[1]="ghcr.io/homeserverhq/cal.diy-app:v6.2.0,ghcr.io/homeserverhq/cal.diy-app:v6.2.0"
+      image_update_map[2]="ghcr.io/homeserverhq/cal.diy-api:v6.2.0,ghcr.io/homeserverhq/cal.diy-api:v6.2.0"
+      image_update_map[3]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
+      image_update_map[4]="ghcr.io/homeserverhq/caldiy-mcp:v1.0,ghcr.io/homeserverhq/caldiy-mcp:v1.0"
     ;;
     *)
       is_upgrade_error=true
@@ -126699,6 +126846,280 @@ function performUpdateCalDiy()
   esac
   upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
   perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+function mfUpdateCalDiyV2()
+{
+  addMCPServerLiteLLM "caldiy" "cald" "http://caldiy-mcp:80/mcp" http none ""
+  cat <<EOFMT > $HOME/caldiy-compose.yml
+$STACK_VERSION_PREFIX caldiy v2
+
+services:
+  caldiy-db:
+    image: mirror.gcr.io/postgres:17.6
+    container_name: caldiy-db
+    hostname: caldiy-db
+    user: "\${PORTAINER_UID}:\${PORTAINER_GID}"
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 256mb
+    networks:
+      - int-caldiy-net
+      - dock-dbs-net
+    volumes:
+      - \${PORTAINER_HSHQ_STACKS_DIR}/caldiy/db:/var/lib/postgresql/data
+      - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/caldiy/dbexport:/dbexport
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.caldiy-hourly-db.schedule=@every 1h"
+      - "ofelia.job-exec.caldiy-hourly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.caldiy-hourly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-hourly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-hourly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-hourly-db.email-from=CalDiy Hourly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-hourly-db.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-monthly-db.schedule=0 0 8 1 * *"
+      - "ofelia.job-exec.caldiy-monthly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.caldiy-monthly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-monthly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-monthly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-monthly-db.email-from=CalDiy Monthly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-monthly-db.mail-only-on-error=false"
+
+  caldiy-app:
+    image: ghcr.io/homeserverhq/cal.diy-app:v6.2.0
+    container_name: caldiy-app
+    hostname: caldiy-app
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    pull_policy: always
+    depends_on:
+      - caldiy-db
+      - caldiy-redis
+    networks:
+      - int-caldiy-net
+      - dock-ext-net
+      - dock-internalmail-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.caldiy-booking-reminder.schedule=@every 10m"
+      - "ofelia.job-exec.caldiy-booking-reminder.no-overlap=true"
+      - "ofelia.job-exec.caldiy-booking-reminder.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" --post-data=\"\" http://caldiy-app:3000/api/cron/bookingReminder'"
+      - "ofelia.job-exec.caldiy-booking-reminder.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-booking-reminder.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-booking-reminder.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-booking-reminder.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-booking-reminder.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.schedule=@every 10m"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.no-overlap=true"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" http://caldiy-app:3000/api/cron/calendar-subscriptions'"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-calendar-subscriptions.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.schedule=@daily"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.no-overlap=true"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" http://caldiy-app:3000/api/cron/calendar-subscriptions-cleanup'"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-calendar-cleanup.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-change-timezone.schedule=@hourly"
+      - "ofelia.job-exec.caldiy-change-timezone.no-overlap=true"
+      - "ofelia.job-exec.caldiy-change-timezone.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" --post-data=\"\" http://caldiy-app:3000/api/cron/changeTimeZone'"
+      - "ofelia.job-exec.caldiy-change-timezone.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-change-timezone.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-change-timezone.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-change-timezone.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-change-timezone.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-selected-calendars.schedule=@daily"
+      - "ofelia.job-exec.caldiy-selected-calendars.no-overlap=true"
+      - "ofelia.job-exec.caldiy-selected-calendars.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" http://caldiy-app:3000/api/cron/selected-calendars'"
+      - "ofelia.job-exec.caldiy-selected-calendars.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-selected-calendars.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-selected-calendars.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-selected-calendars.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-selected-calendars.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-sync-app-meta.schedule=@daily"
+      - "ofelia.job-exec.caldiy-sync-app-meta.no-overlap=true"
+      - "ofelia.job-exec.caldiy-sync-app-meta.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" --post-data=\"\" http://caldiy-app:3000/api/cron/syncAppMeta'"
+      - "ofelia.job-exec.caldiy-sync-app-meta.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-sync-app-meta.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-sync-app-meta.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-sync-app-meta.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-sync-app-meta.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-webhook-triggers.schedule=@every 1m"
+      - "ofelia.job-exec.caldiy-webhook-triggers.no-overlap=true"
+      - "ofelia.job-exec.caldiy-webhook-triggers.command=sh -c 'wget -q -O /dev/null --header=\"authorization: \$\${CRON_API_KEY}\" --post-data=\"\" http://caldiy-app:3000/api/cron/webhookTriggers'"
+      - "ofelia.job-exec.caldiy-webhook-triggers.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-webhook-triggers.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-webhook-triggers.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-webhook-triggers.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-webhook-triggers.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-tasker-cron.schedule=@every 1m"
+      - "ofelia.job-exec.caldiy-tasker-cron.no-overlap=true"
+      - "ofelia.job-exec.caldiy-tasker-cron.command=sh -c 'wget -q -O /dev/null --header=\"authorization: Bearer \$\${CRON_SECRET}\" http://caldiy-app:3000/api/tasks/cron'"
+      - "ofelia.job-exec.caldiy-tasker-cron.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-tasker-cron.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-tasker-cron.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-tasker-cron.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-tasker-cron.mail-only-on-error=true"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.schedule=@daily"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.no-overlap=true"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.command=sh -c 'wget -q -O /dev/null --header=\"authorization: Bearer \$\${CRON_SECRET}\" http://caldiy-app:3000/api/tasks/cleanup'"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.email-from=CalDiy Cron <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.caldiy-tasker-cleanup.mail-only-on-error=true"
+
+  caldiy-api:
+    image: ghcr.io/homeserverhq/cal.diy-api:v6.2.0
+    container_name: caldiy-api
+    hostname: caldiy-api
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    pull_policy: always
+    depends_on:
+      - caldiy-db
+      - caldiy-redis
+    networks:
+      - int-caldiy-net
+      - dock-ext-net
+      - dock-internalmail-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  caldiy-mcp:
+    image: ghcr.io/homeserverhq/caldiy-mcp:v1.0
+    container_name: caldiy-mcp
+    hostname: caldiy-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    pull_policy: always
+    networks:
+      - int-caldiy-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  caldiy-redis:
+    image: mirror.gcr.io/valkey/valkey:alpine3.23
+    container_name: caldiy-redis
+    hostname: caldiy-redis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: redis-server
+      --requirepass $CALDIY_REDIS_PASSWORD
+    networks:
+      - dock-dbs-net
+      - int-caldiy-net
+
+networks:
+  dock-proxy-net:
+    name: dock-proxy
+    external: true
+  dock-internalmail-net:
+    name: dock-internalmail
+    external: true
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-dbs-net:
+    name: dock-dbs
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-caldiy-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+
+EOFMT
+  cat <<EOFMT > $HOME/caldiy.env
+TZ=\${PORTAINER_TZ}
+POSTGRES_DB=$CALDIY_DATABASE_NAME
+POSTGRES_USER=$CALDIY_DATABASE_USER
+POSTGRES_PASSWORD=$CALDIY_DATABASE_USER_PASSWORD
+DATABASE_URL=postgresql://$CALDIY_DATABASE_USER:$CALDIY_DATABASE_USER_PASSWORD@caldiy-db:5432/$CALDIY_DATABASE_NAME
+DATABASE_DIRECT_URL=\${DATABASE_URL}
+DATABASE_READ_URL=\${DATABASE_URL}
+DATABASE_WRITE_URL=\${DATABASE_URL}
+DATABASE_HOST=caldiy-db:5432
+REDIS_URL=redis://:$CALDIY_REDIS_PASSWORD@caldiy-redis:6379
+NEXT_PUBLIC_WEBAPP_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN
+NEXT_PUBLIC_WEBSITE_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN
+NEXT_PUBLIC_EMBED_LIB_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/embed/embed.js
+NEXTAUTH_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/api/auth
+NEXTAUTH_SECRET=$CALDIY_NEXTAUTH_SECRET
+NEXTAUTH_URL_INTERNAL=http://127.0.0.1:3000/api/auth
+API_PORT=80
+API_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/api
+WEB_APP_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN
+API_KEY_PREFIX=cal_
+REWRITE_API_V2_PREFIX=1
+LOG_LEVEL=info
+TASKER_ENABLE_WEBHOOKS=1
+TASKER_ENABLE_EMAILS=1
+STRIPE_API_KEY=sk_test_dummy
+STRIPE_WEBHOOK_SECRET=whsec_dummy
+CRON_ENABLE_APP_SYNC=true
+CRON_API_KEY=$CALDIY_CRON_API_KEY
+CALENDSO_ENCRYPTION_KEY=$CALDIY_CALENDSO_ENCRYPTION_KEY
+JWT_SECRET=$CALDIY_JWT_SECRET
+CRON_SECRET=$CALDIY_CRON_SECRET
+CALCOM_CREDENTIAL_SYNC_SECRET=$CALDIY_CALCOM_CREDENTIAL_SYNC_SECRET
+CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY=$CALDIY_CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY
+CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY=$CALDIY_CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY
+CAL_VIDEO_RECORDING_TOKEN_SECRET=$CALDIY_CAL_VIDEO_RECORDING_TOKEN_SECRET
+GOOGLE_WEBHOOK_TOKEN=$CALDIY_GOOGLE_WEBHOOK_TOKEN
+MICROSOFT_WEBHOOK_TOKEN=$CALDIY_MICROSOFT_WEBHOOK_TOKEN
+NEXT_PUBLIC_VAPID_PUBLIC_KEY=$CALDIY_NEXT_PUBLIC_VAPID_PUBLIC_KEY
+VAPID_PRIVATE_KEY=$CALDIY_VAPID_PRIVATE_KEY
+EMAIL_FROM=$EMAIL_ADMIN_EMAIL_ADDRESS
+EMAIL_FROM_NAME=Cal.diy $(getAdminEmailName)
+EMAIL_SERVER="smtp://$SMTP_HOSTNAME:$SMTP_HOSTPORT/?ignoreTLS=true"
+NODE_ENV=production
+NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
+CALCOM_TELEMETRY_DISABLED=1
+CSP_POLICY=
+NEXT_PUBLIC_APP_NAME=Cal.diy
+NEXT_PUBLIC_COMPANY_NAME=$HOMESERVER_NAME
+NEXT_PUBLIC_SUPPORT_MAIL_ADDRESS=$EMAIL_ADMIN_EMAIL_ADDRESS
+NEXT_PUBLIC_DISABLE_SIGNUP=true
+NEXT_PUBLIC_MINUTES_TO_BOOK=5
+NEXT_PUBLIC_WEBSITE_TERMS_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/terms
+NEXT_PUBLIC_WEBSITE_PRIVACY_POLICY_URL=https://$SUB_CALDIY_APP.$HOMESERVER_DOMAIN/privacy
+CALDIY_JITSI_URL=https://$SUB_JITSI.$HOMESERVER_DOMAIN
+CALDIY_JITSI_PATH_PATTERN=cal-{uuid}
+CALDIY_DEFAULT_LOCATION=integrations:jitsi
+CALDIY_BASE_URL=http://caldiy-api:80
+MCP_SERVER_PORT=80
+ALLOW_ALL_AGGREGATE=false
+IS_STATEFUL=false
+EOFMT
 }
 
 # BibleCR
@@ -126802,6 +127223,7 @@ services:
     env_file: stack.env
     security_opt:
       - no-new-privileges:true
+    pull_policy: always
     networks:
       - int-biblecr-net
       - dock-aipriv-net
@@ -127183,6 +127605,7 @@ services:
     env_file: stack.env
     security_opt:
       - no-new-privileges:true
+    pull_policy: always
     networks:
       - int-kimai-net
       - dock-aipriv-net
@@ -127536,6 +127959,7 @@ services:
     env_file: stack.env
     security_opt:
       - no-new-privileges:true
+    pull_policy: always
     networks:
       - int-chatwoot-net
       - dock-aipriv-net
@@ -127885,6 +128309,7 @@ services:
       - /tmp:mode=1777,size=64m
     security_opt:
       - no-new-privileges:true
+    pull_policy: always
     mem_limit: 1g
     pids_limit: 128
     depends_on:
@@ -138087,6 +138512,7 @@ services:
     env_file: stack.env
     security_opt:
       - no-new-privileges:true
+    init: true
     networks:
       - dock-proxy-net
       - dock-dbs-net
