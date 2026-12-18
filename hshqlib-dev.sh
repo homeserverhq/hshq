@@ -21472,6 +21472,12 @@ function checkUpdateVersion()
     HSHQ_VERSION=254
     updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
   fi
+  if [ $HSHQ_VERSION -lt 255 ]; then
+    echo "Updating to Version 255..."
+    version255Update
+    HSHQ_VERSION=255
+    updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
+  fi
   if [ $HSHQ_VERSION -lt $HSHQ_LIB_SCRIPT_VERSION ]; then
     echo "Updating to Version $HSHQ_LIB_SCRIPT_VERSION..."
     HSHQ_VERSION=$HSHQ_LIB_SCRIPT_VERSION
@@ -24972,6 +24978,11 @@ function version254Update()
     write: 32768' $HSHQ_STACKS_DIR/authelia/config/configuration.yml
     docker container restart authelia > /dev/null 2>&1
   fi
+  updateCrowdSecExceptions
+}
+
+function version255Update()
+{
   updateCrowdSecExceptions
 }
 
@@ -32784,8 +32795,8 @@ function loadPinnedDockerImages()
   IMG_CRAWL4AI_APP=ghcr.io/homeserverhq/crawl4ai:v0.9.5
   IMG_CRAWL4AI_PROXY=ghcr.io/homeserverhq/crawl4ai-proxy:v0.1
   IMG_OLLAMA_SERVER=mirror.gcr.io/ollama/ollama:0.20.5
-  IMG_OPENWEBUI_APP=ghcr.io/homeserverhq/open-webui:v0.13.3
-  IMG_OPENWEBUI_OPENTERMINAL=ghcr.io/open-webui/open-terminal:0.17.7
+  IMG_OPENWEBUI_APP=ghcr.io/homeserverhq/open-webui:v0.14.2
+  IMG_OPENWEBUI_OPENTERMINAL=ghcr.io/open-webui/open-terminal:0.19.4
   IMG_OPENWEBUI_MCPO=ghcr.io/open-webui/mcpo:main
   IMG_OPENWEBUI_PIPELINES=ghcr.io/open-webui/pipelines:main
   IMG_OPENWEBUI_MCP=hshq/openwebui-mcp:v1
@@ -33173,7 +33184,7 @@ function getScriptStackVersion()
     ollama)
       echo "v2" ;;
     openwebui)
-      echo "v8" ;;
+      echo "v9" ;;
     khoj)
       echo "v1" ;;
     lobechat)
@@ -101912,17 +101923,28 @@ function installOpenWebUI()
   inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
   inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
   inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
-  inner_block=$inner_block">>>>import $CADDY_SNIPPET_BASEHEADER\n"
-  inner_block=$inner_block">>>>import $CADDY_SNIPPET_SAFEHEADERCORSAUTOMATED\n"
+  inner_block=$inner_block">>>>@owuiArtifacts path /api/v1/artifacts/view/*\n"
   inner_block=$inner_block">>>>@owuiFiles path /api/v1/files/*/content\n"
-  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RELAXEDCSP\n"
-  inner_block=$inner_block">>>>#OWUI_FILES_REPLACE_LINE_1\n"
-  inner_block=$inner_block">>>>#OWUI_FILES_REPLACE_LINE_2\n"
-  inner_block=$inner_block">>>>#OWUI_FILES_REPLACE_LINE_3\n"
-  inner_block=$inner_block">>>>handle @subnet {\n"
-  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
-  inner_block=$inner_block">>>>>>reverse_proxy http://openwebui-app:8080 {\n"
-  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>handle @owuiArtifacts {\n"
+  inner_block=$inner_block">>>>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>>>reverse_proxy http://openwebui-app:8080 {\n"
+  inner_block=$inner_block">>>>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>>>}\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>handle {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_BASEHEADER\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_SAFEHEADERCORSAUTOMATED\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_RELAXEDCSP\n"
+  inner_block=$inner_block">>>>>>#OWUI_FILES_REPLACE_LINE_1\n"
+  inner_block=$inner_block">>>>>>#OWUI_FILES_REPLACE_LINE_2\n"
+  inner_block=$inner_block">>>>>>#OWUI_FILES_REPLACE_LINE_3\n"
+  inner_block=$inner_block">>>>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>>>reverse_proxy http://openwebui-app:8080 {\n"
+  inner_block=$inner_block">>>>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>>>}\n"
   inner_block=$inner_block">>>>>>}\n"
   inner_block=$inner_block">>>>}\n"
   inner_block=$inner_block">>>>respond 404\n"
@@ -102376,13 +102398,27 @@ function performUpdateOpenWebUI()
       image_update_map[6]="hshq/openwebui-mcp:v1,hshq/openwebui-mcp:v1"
     ;;
     8)
-      newVer=v8
+      newVer=v9
       curImageList=mirror.gcr.io/postgres:16.9-bookworm,ghcr.io/homeserverhq/open-webui:v0.13.3,mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged,ghcr.io/open-webui/open-terminal:0.17.7,ghcr.io/open-webui/mcpo:main,ghcr.io/open-webui/pipelines:main,hshq/openwebui-mcp:v1
       image_update_map[0]="mirror.gcr.io/postgres:16.9-bookworm,mirror.gcr.io/postgres:16.9-bookworm"
-      image_update_map[1]="ghcr.io/homeserverhq/open-webui:v0.13.3,ghcr.io/homeserverhq/open-webui:v0.13.3"
+      image_update_map[1]="ghcr.io/homeserverhq/open-webui:v0.13.3,ghcr.io/homeserverhq/open-webui:v0.14.2"
       image_update_map[2]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
       image_update_map[3]="mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged,mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged"
-      image_update_map[4]="ghcr.io/open-webui/open-terminal:0.17.7,ghcr.io/open-webui/open-terminal:0.17.7"
+      image_update_map[4]="ghcr.io/open-webui/open-terminal:0.17.7,ghcr.io/open-webui/open-terminal:0.19.4"
+      image_update_map[5]="ghcr.io/open-webui/mcpo:main,ghcr.io/open-webui/mcpo:main"
+      image_update_map[6]="hshq/openwebui-mcp:v1,hshq/openwebui-mcp:v1"
+      upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing true mfUpdateOpenWebUIV9
+      perform_update_report="${perform_update_report}$stack_upgrade_report"
+      return
+    ;;
+    9)
+      newVer=v9
+      curImageList=mirror.gcr.io/postgres:16.9-bookworm,ghcr.io/homeserverhq/open-webui:v0.14.2,mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged,ghcr.io/open-webui/open-terminal:0.19.4,ghcr.io/open-webui/mcpo:main,ghcr.io/open-webui/pipelines:main,hshq/openwebui-mcp:v1
+      image_update_map[0]="mirror.gcr.io/postgres:16.9-bookworm,mirror.gcr.io/postgres:16.9-bookworm"
+      image_update_map[1]="ghcr.io/homeserverhq/open-webui:v0.14.2,ghcr.io/homeserverhq/open-webui:v0.14.2"
+      image_update_map[2]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
+      image_update_map[3]="mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged,mirror.gcr.io/qdrant/qdrant:v1.20.0-unprivileged"
+      image_update_map[4]="ghcr.io/open-webui/open-terminal:0.19.4,ghcr.io/open-webui/open-terminal:0.19.4"
       image_update_map[5]="ghcr.io/open-webui/mcpo:main,ghcr.io/open-webui/mcpo:main"
       image_update_map[6]="hshq/openwebui-mcp:v1,hshq/openwebui-mcp:v1"
     ;;
@@ -103107,6 +103143,47 @@ networks:
       driver: default
 
 EOFMT
+}
+
+function mfUpdateOpenWebUIV9()
+{
+  inner_block=""
+  inner_block=$inner_block">>https://$SUB_OPENWEBUI_APP.$HOMESERVER_DOMAIN {\n"
+  inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
+  inner_block=$inner_block">>>>@owuiArtifacts path /api/v1/artifacts/view/*\n"
+  inner_block=$inner_block">>>>@owuiFiles path /api/v1/files/*/content\n"
+  inner_block=$inner_block">>>>handle @owuiArtifacts {\n"
+  inner_block=$inner_block">>>>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>>>reverse_proxy http://openwebui-app:8080 {\n"
+  inner_block=$inner_block">>>>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>>>}\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>handle {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_BASEHEADER\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_SAFEHEADERCORSAUTOMATED\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_RELAXEDCSP\n"
+  inner_block=$inner_block">>>>>>#OWUI_FILES_REPLACE_LINE_1\n"
+  inner_block=$inner_block">>>>>>#OWUI_FILES_REPLACE_LINE_2\n"
+  inner_block=$inner_block">>>>>>#OWUI_FILES_REPLACE_LINE_3\n"
+  inner_block=$inner_block">>>>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>>>reverse_proxy http://openwebui-app:8080 {\n"
+  inner_block=$inner_block">>>>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>>>}\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>respond 404\n"
+  inner_block=$inner_block">>}"
+  updateCaddyBlocks $SUB_OPENWEBUI_APP $MANAGETLS_OPENWEBUI_APP "$is_integrate_hshq" $NETDEFAULT_OPENWEBUI_APP "$inner_block"
+  # Special Case Replacement
+  sed -i "s/#OWUI_FILES_REPLACE_LINE_1/header @owuiFiles >-X-Content-Type-Options/" $HSHQ_STACKS_DIR/caddy-common/snippets/svcs.snip
+  sed -i "s/#OWUI_FILES_REPLACE_LINE_2/header @owuiFiles >Content-Disposition \"inline\"/" $HSHQ_STACKS_DIR/caddy-common/snippets/svcs.snip
+  sed -i "s/#OWUI_FILES_REPLACE_LINE_3/header @owuiFiles >Cache-Control \"no-store, no-cache, must-revalidate, max-age=0\"/" $HSHQ_STACKS_DIR/caddy-common/snippets/svcs.snip
+  restartAllCaddyContainers
 }
 
 # Khoj
@@ -138432,6 +138509,7 @@ services:
     env_file: stack.env
     security_opt:
       - no-new-privileges:true
+    init: true
     networks:
       - dock-proxy-net
       - dock-dbs-net
