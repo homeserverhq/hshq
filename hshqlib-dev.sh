@@ -1,5 +1,5 @@
 #!/bin/bash
-HSHQ_LIB_SCRIPT_VERSION=255
+HSHQ_LIB_SCRIPT_VERSION=256
 LOG_LEVEL=info
 
 # Copyright (C) 2023 HomeServerHQ <drdoug@homeserverhq.com>
@@ -16020,7 +16020,7 @@ function installStack()
   sleep_interval=$5
   max_interval=$6
   if [ -z "$sleep_interval" ]; then
-    sleep_interval=1
+    sleep_interval=3
   fi
   if [ -z "$max_interval" ]; then
     max_interval=300
@@ -21478,6 +21478,12 @@ function checkUpdateVersion()
     HSHQ_VERSION=255
     updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
   fi
+  if [ $HSHQ_VERSION -lt 256 ]; then
+    echo "Updating to Version 256..."
+    version256Update
+    HSHQ_VERSION=256
+    updatePlaintextRootConfigVar HSHQ_VERSION $HSHQ_VERSION
+  fi
   if [ $HSHQ_VERSION -lt $HSHQ_LIB_SCRIPT_VERSION ]; then
     echo "Updating to Version $HSHQ_LIB_SCRIPT_VERSION..."
     HSHQ_VERSION=$HSHQ_LIB_SCRIPT_VERSION
@@ -24982,6 +24988,11 @@ function version254Update()
 }
 
 function version255Update()
+{
+  updateCrowdSecExceptions
+}
+
+function version256Update()
 {
   updateCrowdSecExceptions
 }
@@ -30928,6 +30939,8 @@ EOFAU
   newuser_kimai_api_key=$(openssl rand -hex 32)
   addPrimaryUserKimai "$addPUUID" "$addPUEmailAddress" "$addPUFirstName" "$addPULastName" "$newuser_kimai_api_key"
   addPrimaryUserChatwoot "$addPUFirstName $addPULastName" "$addPUEmailAddress" "$addPUPassword"
+  newuser_deerflow_api_key="dfp_$(openssl rand -base64 48 | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-43)"
+  addPrimaryUserDeerFlow "$addPUEmailAddress" "$addPUPassword" "user" "$newuser_deerflow_api_key"
   if ! [ "$addPUIsLDAPAdmin" = "true" ]; then
     newuser_ragflow_api_key=$(addPrimaryUserRAGFlow "$addPUEmailAddress" "$addPUFirstName $addPULastName" "$addPUPassword")
   fi
@@ -30983,7 +30996,8 @@ EOFIM
         --arg kimai_api_key "$newuser_kimai_api_key" \
         --arg chatwoot_api_key "$newuser_chatwoot_api_key" \
         --arg caldiy_api_key "$newuser_caldiy_api_key" \
-        '{immich_api_key: $immich_api_key, nextcloud_api_key: $nextcloud_api_key, paperless_api_key: $paperless_api_key, opennotebook_api_key: $opennotebook_api_key, linkwarden_api_key: $linkwarden_api_key, hedgedoc_api_key: $hedgedoc_api_key, mealie_api_key: $mealie_api_key, presenton_api_key: $presenton_api_key, twenty_api_key: $twenty_api_key, ragflow_api_key: $ragflow_api_key, biblecr_api_key: $biblecr_api_key, kimai_api_key: $kimai_api_key, chatwoot_api_key: $chatwoot_api_key, caldiy_api_key: $caldiy_api_key}')
+        --arg deerflow_api_key "$newuser_deerflow_api_key" \
+        '{immich_api_key: $immich_api_key, nextcloud_api_key: $nextcloud_api_key, paperless_api_key: $paperless_api_key, opennotebook_api_key: $opennotebook_api_key, linkwarden_api_key: $linkwarden_api_key, hedgedoc_api_key: $hedgedoc_api_key, mealie_api_key: $mealie_api_key, presenton_api_key: $presenton_api_key, twenty_api_key: $twenty_api_key, ragflow_api_key: $ragflow_api_key, biblecr_api_key: $biblecr_api_key, kimai_api_key: $kimai_api_key, chatwoot_api_key: $chatwoot_api_key, caldiy_api_key: $caldiy_api_key, deerflow_api_key: $deerflow_api_key}')
     curl -s -X POST "https://$SUB_OPENWEBUI_APP.$HOMESERVER_DOMAIN/api/v1/tools/id/mcpkeyvault_tool/valves/user/update" -H "Authorization: Bearer $OPENWEBUI_PU_API_KEY" -H "Content-Type: application/json" -d "$jsonbody" > /dev/null 2>&1
     docker exec openwebui-db bash -lc "PGPASSWORD=\"\$POSTGRES_PASSWORD\" psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -v ON_ERROR_STOP=1 -c \"INSERT INTO access_grant (id, resource_type, resource_id, principal_type, principal_id, permission, created_at) VALUES (gen_random_uuid()::text, 'knowledge', '$AUTOKB_PKB_REMOTE_TARGET_ID', 'user', '$OPENWEBUI_PU_UUID', 'read', EXTRACT(EPOCH FROM NOW())::bigint);\""
   fi
@@ -32289,6 +32303,181 @@ RUBY
   fi
 }
 
+function addPrimaryUserDeerFlow()
+{
+  set +e
+  docker ps | grep -q deerflow-gateway > /dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    return
+  fi
+  local email="${1:-}"
+  local password="${2:-}"
+  local role="${3:-}"
+  local api_key="${4:-}"
+  local token_name="MCP"
+  local scopes_csv=""
+  local py payload exit_code
+  if [ "$#" -lt 4 ] || [ "$#" -gt 6 ]; then
+    printf 'Usage: %s <admin|user> <email> <password> <api_key> [token_name] [scopes_csv]\n' "${FUNCNAME[0]}" >&2
+    return 2
+  fi
+  if ! command -v docker >/dev/null 2>&1; then
+    printf 'Error: docker command not found\n' >&2
+    return 1
+  fi
+  if ! command -v jq >/dev/null 2>&1; then
+    printf 'Error: jq command not found\n' >&2
+    return 1
+  fi
+  py=$(cat <<'PY'
+import asyncio
+import json
+import sys
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from pydantic import ValidationError
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+
+from app.gateway.auth.pat import PAT_ALLOWED_SCOPES, pat_token_digest, validate_scopes
+from app.gateway.auth.password import hash_password
+from app.gateway.routers.auth import RegisterRequest
+from deerflow.config import get_app_config
+from deerflow.persistence.engine import close_engine, get_session_factory, init_engine_from_config
+from deerflow.persistence.personal_access_tokens.model import PersonalAccessTokenRow
+from deerflow.persistence.user.model import UserRow
+
+
+async def main() -> int:
+    try:
+        payload = json.load(sys.stdin)
+
+        role = str(payload.get("role") or "").strip()
+        if role not in {"admin", "user"}:
+            raise ValueError("role must be 'admin' or 'user'")
+
+        raw_email = str(payload.get("email") or "")
+        password = str(payload.get("password") or "")
+        try:
+            parsed = RegisterRequest.model_validate({"email": raw_email, "password": password})
+        except ValidationError:
+            raise ValueError("invalid email or weak password (min 8 chars, not a common password)") from None
+        email = str(parsed.email).strip().lower()
+
+        api_key = str(payload.get("api_key") or "")
+        if not api_key.startswith("dfp_") or len(api_key) <= 4 or any(ch.isspace() for ch in api_key):
+            raise ValueError("api_key must start with 'dfp_' and contain no whitespace")
+
+        token_name = str(payload.get("token_name") or "").strip()
+        if not token_name:
+            token_name = f"provisioned-{email}"
+        if len(token_name) > 128:
+            raise ValueError("token_name must be at most 128 characters")
+
+        scopes_csv = str(payload.get("scopes_csv") or "").strip()
+        scopes = (
+            validate_scopes([part.strip() for part in scopes_csv.split(",") if part.strip()])
+            if scopes_csv
+            else validate_scopes(sorted(PAT_ALLOWED_SCOPES))
+        )
+
+        password_hash = hash_password(password)
+        token_digest = pat_token_digest(api_key)
+
+        config = get_app_config()
+        await init_engine_from_config(config.database)
+        try:
+            session_factory = get_session_factory()
+            if session_factory is None:
+                raise ValueError("persistence engine is not available (check config.database)")
+
+            async with session_factory() as session:
+                existing_user = await session.scalar(
+                    select(UserRow.id).where(func.lower(UserRow.email) == email).limit(1)
+                )
+                if existing_user is not None:
+                    raise ValueError(f"user already exists: {email}")
+
+                existing_token = await session.scalar(
+                    select(PersonalAccessTokenRow.id)
+                    .where(PersonalAccessTokenRow.token_digest == token_digest)
+                    .limit(1)
+                )
+                if existing_token is not None:
+                    raise ValueError("api_key is already assigned to a token")
+
+                now = datetime.now(UTC)
+                user_id = str(uuid4())
+                pat_id = str(uuid4())
+
+                session.add(
+                    UserRow(
+                        id=user_id,
+                        email=email,
+                        password_hash=password_hash,
+                        system_role=role,
+                        created_at=now,
+                        oauth_provider=None,
+                        oauth_id=None,
+                        needs_setup=False,
+                        token_version=0,
+                        disabled=False,
+                    )
+                )
+                session.add(
+                    PersonalAccessTokenRow(
+                        id=pat_id,
+                        user_id=user_id,
+                        name=token_name,
+                        token_digest=token_digest,
+                        scopes=scopes,
+                        expires_at=None,
+                        last_used_at=None,
+                        created_at=now,
+                        revoked_at=None,
+                    )
+                )
+                await session.commit()
+        finally:
+            await close_engine()
+
+        print(f"Provisioned {role} user: {email} (id={user_id})")
+        print(f"Created PAT: {token_name} (id={pat_id})")
+        print(f"Scopes: {', '.join(scopes)}")
+        return 0
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except IntegrityError:
+        print("Error: database uniqueness conflict (user email or API key already exists)", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print(f"Error: provisioning failed ({type(exc).__name__})", file=sys.stderr)
+        return 1
+
+
+sys.exit(asyncio.run(main()))
+PY
+)
+
+    payload=$(jq -cn \
+        --arg role "$role" \
+        --arg email "$email" \
+        --arg password "$password" \
+        --arg api_key "$api_key" \
+        --arg token_name "$token_name" \
+        --arg scopes_csv "$scopes_csv" \
+        '{role:$role,email:$email,password:$password,api_key:$api_key,token_name:$token_name,scopes_csv:$scopes_csv}') || {
+        printf 'Error: failed to encode provisioning payload\n' >&2
+        return 1
+    }
+
+  printf '%s' "$payload" | docker exec -i deerflow-gateway sh -c 'cd /app/backend && PYTHONPATH=. exec uv run --no-sync python -c "$1"' sh "$py"
+  exit_code=$?
+  return "$exit_code"
+}
+
 function addPrimaryGroupMCPServerOpenWebUI()
 {
   mcp_svc_name="$1"
@@ -32826,7 +33015,8 @@ function loadPinnedDockerImages()
   IMG_FLOWISE_APP=mirror.gcr.io/flowiseai/flowise:3.1.4
   IMG_FLOWISE_WORKER=mirror.gcr.io/flowiseai/flowise-worker:3.1.4
   IMG_SURFSENSE_APP=ghcr.io/modsetter/surfsense:v1.0.92
-  IMG_NOCODB_APP=mirror.gcr.io/nocodb/nocodb:0.265.1
+  IMG_NOCODB_APP=mirror.gcr.io/nocodb/nocodb:2026.12.0
+  IMG_NOCODB_MCP=ghcr.io/homeserverhq/nocodb-mcp:v1.0
   IMG_ENTE_SERVER=hshq/ente-server:v1
   IMG_ENTE_WEB=ghcr.io/ente-io/web:460ee1671b08b119b894f0ddd71b4c906fb29647
   IMG_MORPHIC_APP=ghcr.io/miurla/morphic:6443b20c1205adf233c98b67beb34a6117e1cd7a
@@ -32922,6 +33112,11 @@ function loadPinnedDockerImages()
   IMG_CHATWOOT_MCP=ghcr.io/homeserverhq/chatwoot-mcp:v1.0
   IMG_OPENDESIGN_APP=ghcr.io/homeserverhq/open-design-app:v0.27.4
   IMG_OPENDESIGN_MCP=ghcr.io/homeserverhq/open-design-mcp:v0.27.4
+  IMG_UMAMI_APP=ghcr.io/umami-software/umami:3.5.1
+  IMG_UMAMI_MCP=ghcr.io/homeserverhq/umami-mcp:v1.0
+  IMG_DEERFLOW_FRONTEND=ghcr.io/bytedance/deer-flow-frontend:v2.2.0
+  IMG_DEERFLOW_GATEWAY=ghcr.io/bytedance/deer-flow-backend:v2.2.0
+  IMG_DEERFLOW_MCP=ghcr.io/homeserverhq/deerflow-mcp:v1.0
 #ADD_NEW_IMAGES_HERE
 }
 
@@ -33210,7 +33405,7 @@ function getScriptStackVersion()
     surfsense)
       echo "v1" ;;
     nocodb)
-      echo "v2" ;;
+      echo "v3" ;;
     ente)
       echo "v2" ;;
     morphic)
@@ -33310,6 +33505,10 @@ function getScriptStackVersion()
     chatwoot)
       echo "v1" ;;
     opendesign)
+      echo "v1" ;;
+    umami)
+      echo "v1" ;;
+    deerflow)
       echo "v1" ;;
 #ADD_NEW_SCRIPT_STACK_VERSION_HERE
   esac
@@ -33584,6 +33783,7 @@ function pullDockerImages()
   buildOrPullImage $IMG_FLOWISE_WORKER
   buildOrPullImage $IMG_SURFSENSE_APP
   buildOrPullImage $IMG_NOCODB_APP
+  buildOrPullImage $IMG_NOCODB_MCP
   buildOrPullImage $IMG_ENTE_SERVER
   buildOrPullImage $IMG_ENTE_WEB
   buildOrPullImage $IMG_MORPHIC_APP
@@ -33678,6 +33878,11 @@ function pullDockerImages()
   buildOrPullImage $IMG_CHATWOOT_MCP
   buildOrPullImage $IMG_OPENDESIGN_APP
   buildOrPullImage $IMG_OPENDESIGN_MCP
+  buildOrPullImage $IMG_UMAMI_APP
+  buildOrPullImage $IMG_UMAMI_MCP
+  buildOrPullImage $IMG_DEERFLOW_FRONTEND
+  buildOrPullImage $IMG_DEERFLOW_GATEWAY
+  buildOrPullImage $IMG_DEERFLOW_MCP
 #ADD_NEW_PULL_DOCKER_IMAGES_HERE
 }
 
@@ -35420,6 +35625,7 @@ NOCODB_INIT_ENV="true"
 NOCODB_ADMIN_USERNAME=
 NOCODB_ADMIN_EMAIL_ADDRESS=
 NOCODB_ADMIN_PASSWORD=
+NOCODB_ADMIN_API_KEY=
 NOCODB_DATABASE_NAME=
 NOCODB_DATABASE_USER=
 NOCODB_DATABASE_USER_PASSWORD=
@@ -36012,6 +36218,39 @@ OPENDESIGN_MCP_READONLY_KEY=
 OPENDESIGN_MCP_SAFEWRITE_KEY=
 OPENDESIGN_MCP_ALL_KEY=
 # OpenDesign (Service Details) END
+
+# Umami (Service Details) BEGIN
+UMAMI_INIT_ENV=true
+UMAMI_ADMIN_USERNAME=
+UMAMI_ADMIN_PASSWORD=
+UMAMI_ADMIN_API_KEY=
+UMAMI_DATABASE_NAME=
+UMAMI_DATABASE_USER=
+UMAMI_DATABASE_USER_PASSWORD=
+UMAMI_DATABASE_READONLYUSER=
+UMAMI_DATABASE_READONLYUSER_PASSWORD=
+UMAMI_REDIS_PASSWORD=
+UMAMI_APP_SECRET=
+UMAMI_2FA_ENCRYPTION_KEY=
+# Umami (Service Details) END
+
+# DeerFlow (Service Details) BEGIN
+DEERFLOW_INIT_ENV=true
+DEERFLOW_ADMIN_USERNAME=
+DEERFLOW_ADMIN_EMAIL_ADDRESS=
+DEERFLOW_ADMIN_PASSWORD=
+DEERFLOW_DATABASE_NAME=
+DEERFLOW_DATABASE_USER=
+DEERFLOW_DATABASE_USER_PASSWORD=
+DEERFLOW_DATABASE_READONLYUSER=
+DEERFLOW_DATABASE_READONLYUSER_PASSWORD=
+DEERFLOW_REDIS_PASSWORD=
+DEERFLOW_BETTER_AUTH_SECRET=
+DEERFLOW_INTERNAL_AUTH_TOKEN=
+DEERFLOW_AUTH_JWT_SECRET=
+DEERFLOW_CREDENTIALS_KEY=
+DEERFLOW_ADMIN_API_KEY=
+# DeerFlow (Service Details) END
 
 # Service Details END
 EOFCF
@@ -39892,6 +40131,10 @@ function initServicesCredentials()
     NOCODB_ADMIN_PASSWORD=$(pwgen -c -n 32 1)
     updateConfigVar NOCODB_ADMIN_PASSWORD $NOCODB_ADMIN_PASSWORD
   fi
+  if [ -z "$NOCODB_ADMIN_API_KEY" ]; then
+    NOCODB_ADMIN_API_KEY="nc_pat_$(openssl rand -base64 48 | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-40)"
+    updateConfigVar NOCODB_ADMIN_API_KEY $NOCODB_ADMIN_API_KEY
+  fi
   if [ -z "$NOCODB_DATABASE_NAME" ]; then
     NOCODB_DATABASE_NAME=nocodbdb
     updateConfigVar NOCODB_DATABASE_NAME $NOCODB_DATABASE_NAME
@@ -41416,6 +41659,106 @@ function initServicesCredentials()
     OPENDESIGN_MCP_ALL_KEY="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
     updateConfigVar OPENDESIGN_MCP_ALL_KEY "$OPENDESIGN_MCP_ALL_KEY"
   fi
+  if [ -z "$UMAMI_ADMIN_USERNAME" ]; then
+    UMAMI_ADMIN_USERNAME=$ADMIN_USERNAME_BASE"_umami"
+    updateConfigVar UMAMI_ADMIN_USERNAME $UMAMI_ADMIN_USERNAME
+  fi
+  if [ -z "$UMAMI_ADMIN_PASSWORD" ]; then
+    UMAMI_ADMIN_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar UMAMI_ADMIN_PASSWORD $UMAMI_ADMIN_PASSWORD
+  fi
+  if [ -z "$UMAMI_ADMIN_API_KEY" ]; then
+    UMAMI_ADMIN_API_KEY="umami_$(openssl rand -base64 48 | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-32)"
+    updateConfigVar UMAMI_ADMIN_API_KEY $UMAMI_ADMIN_API_KEY
+  fi
+  if [ -z "$UMAMI_DATABASE_NAME" ]; then
+    UMAMI_DATABASE_NAME=umamidb
+    updateConfigVar UMAMI_DATABASE_NAME $UMAMI_DATABASE_NAME
+  fi
+  if [ -z "$UMAMI_DATABASE_USER" ]; then
+    UMAMI_DATABASE_USER=umami-user
+    updateConfigVar UMAMI_DATABASE_USER $UMAMI_DATABASE_USER
+  fi
+  if [ -z "$UMAMI_DATABASE_USER_PASSWORD" ]; then
+    UMAMI_DATABASE_USER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar UMAMI_DATABASE_USER_PASSWORD $UMAMI_DATABASE_USER_PASSWORD
+  fi
+  if [ -z "$UMAMI_DATABASE_READONLYUSER" ]; then
+    UMAMI_DATABASE_READONLYUSER=umami-readonly
+    updateConfigVar UMAMI_DATABASE_READONLYUSER $UMAMI_DATABASE_READONLYUSER
+  fi
+  if [ -z "$UMAMI_DATABASE_READONLYUSER_PASSWORD" ]; then
+    UMAMI_DATABASE_READONLYUSER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar UMAMI_DATABASE_READONLYUSER_PASSWORD $UMAMI_DATABASE_READONLYUSER_PASSWORD
+  fi
+  if [ -z "$UMAMI_REDIS_PASSWORD" ]; then
+    UMAMI_REDIS_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar UMAMI_REDIS_PASSWORD $UMAMI_REDIS_PASSWORD
+  fi
+  if [ -z "$UMAMI_APP_SECRET" ]; then
+    UMAMI_APP_SECRET=$(openssl rand -hex 32)
+    updateConfigVar UMAMI_APP_SECRET $UMAMI_APP_SECRET
+  fi
+  if [ -z "$UMAMI_2FA_ENCRYPTION_KEY" ]; then
+    UMAMI_2FA_ENCRYPTION_KEY=$(openssl rand -hex 32)
+    updateConfigVar UMAMI_2FA_ENCRYPTION_KEY $UMAMI_2FA_ENCRYPTION_KEY
+  fi
+  if [ -z "$DEERFLOW_ADMIN_USERNAME" ]; then
+    DEERFLOW_ADMIN_USERNAME=$ADMIN_USERNAME_BASE"_deerflow"
+    updateConfigVar DEERFLOW_ADMIN_USERNAME $DEERFLOW_ADMIN_USERNAME
+  fi
+  if [ -z "$DEERFLOW_ADMIN_EMAIL_ADDRESS" ]; then
+    DEERFLOW_ADMIN_EMAIL_ADDRESS=$DEERFLOW_ADMIN_USERNAME@$HOMESERVER_DOMAIN
+    updateConfigVar DEERFLOW_ADMIN_EMAIL_ADDRESS $DEERFLOW_ADMIN_EMAIL_ADDRESS
+  fi
+  if [ -z "$DEERFLOW_ADMIN_PASSWORD" ]; then
+    DEERFLOW_ADMIN_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar DEERFLOW_ADMIN_PASSWORD $DEERFLOW_ADMIN_PASSWORD
+  fi
+  if [ -z "$DEERFLOW_DATABASE_NAME" ]; then
+    DEERFLOW_DATABASE_NAME=deerflowdb
+    updateConfigVar DEERFLOW_DATABASE_NAME $DEERFLOW_DATABASE_NAME
+  fi
+  if [ -z "$DEERFLOW_DATABASE_USER" ]; then
+    DEERFLOW_DATABASE_USER=deerflow
+    updateConfigVar DEERFLOW_DATABASE_USER $DEERFLOW_DATABASE_USER
+  fi
+  if [ -z "$DEERFLOW_DATABASE_USER_PASSWORD" ]; then
+    DEERFLOW_DATABASE_USER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar DEERFLOW_DATABASE_USER_PASSWORD $DEERFLOW_DATABASE_USER_PASSWORD
+  fi
+  if [ -z "$DEERFLOW_DATABASE_READONLYUSER" ]; then
+    DEERFLOW_DATABASE_READONLYUSER=deerflow-readonly
+    updateConfigVar DEERFLOW_DATABASE_READONLYUSER $DEERFLOW_DATABASE_READONLYUSER
+  fi
+  if [ -z "$DEERFLOW_DATABASE_READONLYUSER_PASSWORD" ]; then
+    DEERFLOW_DATABASE_READONLYUSER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar DEERFLOW_DATABASE_READONLYUSER_PASSWORD $DEERFLOW_DATABASE_READONLYUSER_PASSWORD
+  fi
+  if [ -z "$DEERFLOW_REDIS_PASSWORD" ]; then
+    DEERFLOW_REDIS_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar DEERFLOW_REDIS_PASSWORD $DEERFLOW_REDIS_PASSWORD
+  fi
+  if [ -z "$DEERFLOW_BETTER_AUTH_SECRET" ]; then
+    DEERFLOW_BETTER_AUTH_SECRET=$(openssl rand -hex 32)
+    updateConfigVar DEERFLOW_BETTER_AUTH_SECRET $DEERFLOW_BETTER_AUTH_SECRET
+  fi
+  if [ -z "$DEERFLOW_INTERNAL_AUTH_TOKEN" ]; then
+    DEERFLOW_INTERNAL_AUTH_TOKEN=$(openssl rand -hex 32)
+    updateConfigVar DEERFLOW_INTERNAL_AUTH_TOKEN $DEERFLOW_INTERNAL_AUTH_TOKEN
+  fi
+  if [ -z "$DEERFLOW_AUTH_JWT_SECRET" ]; then
+    DEERFLOW_AUTH_JWT_SECRET=$(openssl rand -hex 32)
+    updateConfigVar DEERFLOW_AUTH_JWT_SECRET $DEERFLOW_AUTH_JWT_SECRET
+  fi
+  if [ -z "$DEERFLOW_CREDENTIALS_KEY" ]; then
+    DEERFLOW_CREDENTIALS_KEY=$(openssl rand -base64 32 | tr '+/' '-_')
+    updateConfigVar DEERFLOW_CREDENTIALS_KEY $DEERFLOW_CREDENTIALS_KEY
+  fi
+  if [ -z "$DEERFLOW_ADMIN_API_KEY" ]; then
+    DEERFLOW_ADMIN_API_KEY="dfp_$(openssl rand -base64 48 | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-43)"
+    updateConfigVar DEERFLOW_ADMIN_API_KEY $DEERFLOW_ADMIN_API_KEY
+  fi
 #ADD_NEW_SVC_CREDENTIALS_HERE
   # RelayServer credentials
   if [ -z "$CLIENTDNS_USER1_ADMIN_USERNAME" ]; then
@@ -41569,6 +41912,9 @@ function checkCreateNonbackupDirByStack()
       ;;
     "ragflow")
       mkdir -p $HSHQ_NONBACKUP_DIR/ragflow/kvrocks
+      ;;
+    "deerflow")
+      mkdir -p $HSHQ_NONBACKUP_DIR/deerflow/redis
       ;;
 #ADD_NEW_NONBACKUP_DIRS_HERE
     *)
@@ -41886,6 +42232,8 @@ function initServiceVars()
   checkAddSvc "SVCD_KIMAI_APP=kimai,kimai,primary,user,Kimai,kimai,hshq"
   checkAddSvc "SVCD_CHATWOOT_APP=chatwoot,chatwoot,primary,user,Chatwoot,chatwoot,hshq"
   checkAddSvc "SVCD_OPENDESIGN_APP=opendesign,opendesign,primary,user,OpenDesign,opendesign,hshq"
+  checkAddSvc "SVCD_UMAMI_APP=umami,umami,primary,admin,Umami,umami,hshq"
+  checkAddSvc "SVCD_DEERFLOW_APP=deerflow,deerflow,primary,user,DeerFlow,deerflow,hshq"
 #ADD_NEW_SVC_VARS_HERE
   set -e
 }
@@ -42274,6 +42622,10 @@ function installStackByName()
       installChatwoot $is_integrate ;;
     opendesign)
       installOpenDesign $is_integrate ;;
+    umami)
+      installUmami $is_integrate ;;
+    deerflow)
+      installDeerFlow $is_integrate ;;
 #ADD_NEW_INSTALL_STACK_HERE
   esac
   stack_install_retval=$?
@@ -42676,6 +43028,10 @@ function performUpdateStackByName()
       performUpdateChatwoot ;;
     opendesign)
       performUpdateOpenDesign ;;
+    umami)
+      performUpdateUmami ;;
+    deerflow)
+      performUpdateDeerFlow ;;
 #ADD_NEW_PERFORM_UPDATE_STACK_HERE
   esac
 }
@@ -42793,6 +43149,7 @@ function getAutheliaBlock()
   retval="${retval}        - $SUB_SECRETSANTA_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_CALDIY_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_BIBLECR_APP.$HOMESERVER_DOMAIN\n"
+  retval="${retval}        - $SUB_UMAMI_APP.$HOMESERVER_DOMAIN\n"
 #ADD_NEW_AUTHELIA_BYPASS_HERE
   retval="${retval}# Authelia bypass END\n"
   retval="${retval}      policy: bypass\n"
@@ -42891,6 +43248,7 @@ function getAutheliaBlock()
   retval="${retval}        - $SUB_KIMAI_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_OPENDESIGN_APP.$HOMESERVER_DOMAIN\n"
+  retval="${retval}        - $SUB_DEERFLOW_APP.$HOMESERVER_DOMAIN\n"
 #ADD_NEW_AUTHELIA_PRIMARY_HERE
   retval="${retval}# Authelia ${LDAP_PRIMARY_USER_GROUP_NAME} END\n"
   retval="${retval}      policy: one_factor\n"
@@ -43110,7 +43468,7 @@ function emailVaultwardenCredentials()
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_WATERCRAWL_APP}-Admin" https://$SUB_WATERCRAWL_APP.$HOMESERVER_DOMAIN/ $HOMESERVER_ABBREV $WATERCRAWL_ADMIN_EMAIL_ADDRESS $WATERCRAWL_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_FLOWISE_APP}-Admin" https://$SUB_FLOWISE_APP.$HOMESERVER_DOMAIN/signin $HOMESERVER_ABBREV $FLOWISE_ADMIN_EMAIL_ADDRESS $FLOWISE_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_SURFSENSE_APP}-Admin" https://$SUB_SURFSENSE_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $SURFSENSE_ADMIN_EMAIL_ADDRESS $SURFSENSE_ADMIN_PASSWORD)"\n"
-  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_NOCODB_APP}-Admin" https://$SUB_NOCODB_APP.$HOMESERVER_DOMAIN/dashboard/#/signin $HOMESERVER_ABBREV $NOCODB_ADMIN_EMAIL_ADDRESS $NOCODB_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_NOCODB_APP}-Admin" https://$SUB_NOCODB_APP.$HOMESERVER_DOMAIN/signin $HOMESERVER_ABBREV $NOCODB_ADMIN_EMAIL_ADDRESS $NOCODB_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_ENTE_APP}-Admin" https://$SUB_ENTE_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $ENTE_ADMIN_USERNAME $ENTE_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_MORPHIC_APP}-Admin" https://$SUB_MORPHIC_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $MORPHIC_ADMIN_USERNAME $MORPHIC_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_OPENNOTEBOOK_APP}-Admin" https://$SUB_OPENNOTEBOOK_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $OPENNOTEBOOK_ADMIN_USERNAME $OPENNOTEBOOK_ADMIN_PASSWORD)"\n"
@@ -43155,6 +43513,8 @@ function emailVaultwardenCredentials()
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_KIMAI_APP}-Admin" https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN/en/login $HOMESERVER_ABBREV $KIMAI_ADMIN_EMAIL_ADDRESS $KIMAI_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_CHATWOOT_APP}-Admin" https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN/app/login $HOMESERVER_ABBREV $CHATWOOT_ADMIN_EMAIL_ADDRESS $CHATWOOT_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_OPENDESIGN_APP}-Admin" https://$SUB_OPENDESIGN_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV open-design $OPENDESIGN_API_TOKEN)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_UMAMI_APP}-Admin" https://$SUB_UMAMI_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $UMAMI_ADMIN_USERNAME $UMAMI_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_DEERFLOW_APP}-Admin" https://$SUB_DEERFLOW_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $DEERFLOW_ADMIN_EMAIL_ADDRESS $DEERFLOW_ADMIN_PASSWORD)"\n"
 #ADD_NEW_VW_CREDS_HERE
 
   # RelayServer
@@ -43342,7 +43702,7 @@ function emailFormattedCredentials()
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_WATERCRAWL_APP}-Admin" https://$SUB_WATERCRAWL_APP.$HOMESERVER_DOMAIN/ $HOMESERVER_ABBREV $WATERCRAWL_ADMIN_EMAIL_ADDRESS $WATERCRAWL_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_FLOWISE_APP}-Admin" https://$SUB_FLOWISE_APP.$HOMESERVER_DOMAIN/signin $HOMESERVER_ABBREV $FLOWISE_ADMIN_EMAIL_ADDRESS $FLOWISE_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_SURFSENSE_APP}-Admin" https://$SUB_SURFSENSE_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $SURFSENSE_ADMIN_EMAIL_ADDRESS $SURFSENSE_ADMIN_PASSWORD)"\n"
-  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_NOCODB_APP}-Admin" https://$SUB_NOCODB_APP.$HOMESERVER_DOMAIN/dashboard/#/signin $HOMESERVER_ABBREV $NOCODB_ADMIN_EMAIL_ADDRESS $NOCODB_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_NOCODB_APP}-Admin" https://$SUB_NOCODB_APP.$HOMESERVER_DOMAIN/signin $HOMESERVER_ABBREV $NOCODB_ADMIN_EMAIL_ADDRESS $NOCODB_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_ENTE_APP}-Admin" https://$SUB_ENTE_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $ENTE_ADMIN_USERNAME $ENTE_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_MORPHIC_APP}-Admin" https://$SUB_MORPHIC_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $MORPHIC_ADMIN_USERNAME $MORPHIC_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_OPENNOTEBOOK_APP}-Admin" https://$SUB_OPENNOTEBOOK_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $OPENNOTEBOOK_ADMIN_USERNAME $OPENNOTEBOOK_ADMIN_PASSWORD)"\n"
@@ -43386,6 +43746,8 @@ function emailFormattedCredentials()
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_KIMAI_APP}-Admin" https://$SUB_KIMAI_APP.$HOMESERVER_DOMAIN/en/login $HOMESERVER_ABBREV $KIMAI_ADMIN_EMAIL_ADDRESS $KIMAI_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_CHATWOOT_APP}-Admin" https://$SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN/app/login $HOMESERVER_ABBREV $CHATWOOT_ADMIN_EMAIL_ADDRESS $CHATWOOT_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_OPENDESIGN_APP}-Admin" https://$SUB_OPENDESIGN_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV open-design $OPENDESIGN_API_TOKEN)"\n"
+  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_UMAMI_APP}-Admin" https://$SUB_UMAMI_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $UMAMI_ADMIN_USERNAME $UMAMI_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_DEERFLOW_APP}-Admin" https://$SUB_DEERFLOW_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $DEERFLOW_ADMIN_EMAIL_ADDRESS $DEERFLOW_ADMIN_PASSWORD)"\n"
 #ADD_NEW_FMT_CREDS_HERE
 
   # RelayServer
@@ -44156,6 +44518,12 @@ function getHeimdallOrderFromSub()
     "$SUB_OPENDESIGN_APP")
       order_num=218
       ;;
+    "$SUB_UMAMI_APP")
+      order_num=219
+      ;;
+    "$SUB_DEERFLOW_APP")
+      order_num=220
+      ;;
 #ADD_NEW_HEIMDALL_ORDER_HERE
     "$SUB_ADGUARD.$INT_DOMAIN_PREFIX")
       order_num=900
@@ -44206,18 +44574,18 @@ function initServiceDefaults()
 {
 #INIT_SERVICE_DEFAULTS_BEGIN
   HSHQ_REQUIRED_STACKS=adguard,authelia,duplicati,heimdall,mailu,openldap,portainer,syncthing,ofelia,uptimekuma
-  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
+  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
   DS_MEM_LOW=minimal
-  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
-  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
-  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
-  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
-  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
-  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
-  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
-  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
-  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
-  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign
+  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
+  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
+  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
+  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
+  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
+  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
+  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
+  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
+  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
+  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
 #INIT_SERVICE_DEFAULTS_END
   if [ "$IS_HSHQ_DEV_TEST" = "true" ]; then
     HSHQ_OPTIONAL_STACKS=${HSHQ_OPTIONAL_STACKS},surfsense,ente,comfyui,perplexica,morphic,skyvern,openrag,openskills,sillytavern,suitecrm,secretsanta
@@ -45630,6 +45998,9 @@ function getScriptImageByContainerName()
     "nocodb-minio")
       container_image=ghcr.io/homeserverhq/minio:v1.0
       ;;
+    "nocodb-mcp")
+      container_image=$IMG_NOCODB_MCP
+      ;;
     "ente-db")
       container_image=mirror.gcr.io/postgres:16.9-bookworm
       ;;
@@ -46134,6 +46505,36 @@ function getScriptImageByContainerName()
     "opendesign-mcp")
       container_image=$IMG_OPENDESIGN_MCP
       ;;
+    "umami-db")
+      container_image=mirror.gcr.io/postgres:17.6
+      ;;
+    "umami-app")
+      container_image=$IMG_UMAMI_APP
+      ;;
+    "umami-mcp")
+      container_image=$IMG_UMAMI_MCP
+      ;;
+    "umami-redis")
+      container_image=mirror.gcr.io/valkey/valkey:alpine3.23
+      ;;
+    "deerflow-db")
+      container_image=mirror.gcr.io/postgres:17.6
+      ;;
+    "deerflow-frontend")
+      container_image=$IMG_DEERFLOW_FRONTEND
+      ;;
+    "deerflow-gateway")
+      container_image=$IMG_DEERFLOW_GATEWAY
+      ;;
+    "deerflow-nginx")
+      container_image=mirror.gcr.io/nginx:1.31.2-alpine
+      ;;
+    "deerflow-redis")
+      container_image=mirror.gcr.io/valkey/valkey:alpine3.23
+      ;;
+    "deerflow-mcp")
+      container_image=$IMG_DEERFLOW_MCP
+      ;;
 #ADD_NEW_SCRIPT_IMG_BY_NAME_HERE
     *)
       ;;
@@ -46252,7 +46653,7 @@ function checkAddAllNewSvcs()
   checkAddServiceToConfig "WaterCrawl" "WATERCRAWL_INIT_ENV=false,WATERCRAWL_ADMIN_USERNAME=,WATERCRAWL_ADMIN_EMAIL_ADDRESS=,WATERCRAWL_ADMIN_PASSWORD=,WATERCRAWL_DATABASE_NAME=,WATERCRAWL_DATABASE_USER=,WATERCRAWL_DATABASE_USER_PASSWORD=,WATERCRAWL_DATABASE_READONLYUSER=,WATERCRAWL_DATABASE_READONLYUSER_PASSWORD=,WATERCRAWL_REDIS_PASSWORD=,WATERCRAWL_SECRET_KEY=,WATERCRAWL_API_ENCRYPTION_KEY=,WATERCRAWL_PLAYWRIGHT_API_KEY=,WATERCRAWL_MINIO_KEY=,WATERCRAWL_MINIO_SECRET=" $CONFIG_FILE false
   checkAddServiceToConfig "Flowise" "FLOWISE_INIT_ENV=false,FLOWISE_ADMIN_USERNAME=,FLOWISE_ADMIN_EMAIL_ADDRESS=,FLOWISE_ADMIN_PASSWORD=,FLOWISE_DATABASE_NAME=,FLOWISE_DATABASE_USER=,FLOWISE_DATABASE_USER_PASSWORD=,FLOWISE_DATABASE_READONLYUSER=,FLOWISE_DATABASE_READONLYUSER_PASSWORD=,FLOWISE_REDIS_PASSWORD=,FLOWISE_JWT_SECRET=,FLOWISE_JWT_REFRESH_SECRET=,FLOWISE_EXPRESS_SESSION_SECRET=,FLOWISE_TOKEN_HASH_SECRET=,FLOWISE_MINIO_KEY=,FLOWISE_MINIO_SECRET=" $CONFIG_FILE false
   checkAddServiceToConfig "SurfSense" "SURFSENSE_INIT_ENV=false,SURFSENSE_ADMIN_USERNAME=,SURFSENSE_ADMIN_EMAIL_ADDRESS=,SURFSENSE_ADMIN_PASSWORD=,SURFSENSE_SECRET_KEY=" $CONFIG_FILE false
-  checkAddServiceToConfig "NocoDB" "NOCODB_INIT_ENV=false,NOCODB_ADMIN_USERNAME=,NOCODB_ADMIN_EMAIL_ADDRESS=,NOCODB_ADMIN_PASSWORD=,NOCODB_DATABASE_NAME=,NOCODB_DATABASE_USER=,NOCODB_DATABASE_USER_PASSWORD=,NOCODB_DATABASE_READONLYUSER=,NOCODB_DATABASE_READONLYUSER_PASSWORD=,NOCODB_REDIS_PASSWORD=,NOCODB_AUTH_JWT_SECRET=,NOCODB_MINIO_KEY=,NOCODB_MINIO_SECRET=" $CONFIG_FILE false
+  checkAddServiceToConfig "NocoDB" "NOCODB_INIT_ENV=false,NOCODB_ADMIN_USERNAME=,NOCODB_ADMIN_EMAIL_ADDRESS=,NOCODB_ADMIN_PASSWORD=,NOCODB_ADMIN_API_KEY=,NOCODB_DATABASE_NAME=,NOCODB_DATABASE_USER=,NOCODB_DATABASE_USER_PASSWORD=,NOCODB_DATABASE_READONLYUSER=,NOCODB_DATABASE_READONLYUSER_PASSWORD=,NOCODB_REDIS_PASSWORD=,NOCODB_AUTH_JWT_SECRET=,NOCODB_MINIO_KEY=,NOCODB_MINIO_SECRET=" $CONFIG_FILE false
   checkAddServiceToConfig "Ente" "ENTE_INIT_ENV=false,ENTE_ADMIN_USERNAME=,ENTE_ADMIN_EMAIL_ADDRESS=,ENTE_ADMIN_PASSWORD=,ENTE_DATABASE_NAME=,ENTE_DATABASE_USER=,ENTE_DATABASE_USER_PASSWORD=,ENTE_DATABASE_READONLYUSER=,ENTE_DATABASE_READONLYUSER_PASSWORD=,ENTE_MINIO_KEY=,ENTE_MINIO_SECRET=,ENTE_MUSEUM_KEY=,ENTE_MUSEUM_HASH=,ENTE_MUSEUM_JWT_SECRET=" $CONFIG_FILE false
   checkAddServiceToConfig "Morphic" "MORPHIC_INIT_ENV=false,MORPHIC_ADMIN_USERNAME=,MORPHIC_ADMIN_EMAIL_ADDRESS=,MORPHIC_ADMIN_PASSWORD=,MORPHIC_DATABASE_NAME=,MORPHIC_DATABASE_USER=,MORPHIC_DATABASE_USER_PASSWORD=,MORPHIC_DATABASE_READONLYUSER=,MORPHIC_DATABASE_READONLYUSER_PASSWORD=,MORPHIC_REDIS_PASSWORD=,MORPHIC_SUPABASE_DASHBOARD_USERNAME=,MORPHIC_SUPABASE_DASHBOARD_PASSWORD=,MORPHIC_SUPABASE_ANON_KEY=,MORPHIC_SUPABASE_JWT_SECRET=,MORPHIC_SUPABASE_DB_ENC_KEY=,MORPHIC_SUPABASE_PG_META_CRYPTO_KEY=,MORPHIC_SUPABASE_SECRET_KEY_BASE=,MORPHIC_SUPABASE_SERVICE_ROLE_KEY=,MORPHIC_SUPABASE_VAULT_ENC_KEY=,MORPHIC_SUPABASE_LOGFLARE_PRIVATE_ACCESS_TOKEN=,MORPHIC_SUPABASE_LOGFLARE_PUBLIC_ACCESS_TOKEN=" $CONFIG_FILE false
   checkAddServiceToConfig "OpenNotebook" "OPENNOTEBOOK_INIT_ENV=false,OPENNOTEBOOK_ADMIN_USERNAME=,OPENNOTEBOOK_ADMIN_EMAIL_ADDRESS=,OPENNOTEBOOK_ADMIN_PASSWORD=,OPENNOTEBOOK_SURREALDB_NAME=,OPENNOTEBOOK_SURREALDB_USER=,OPENNOTEBOOK_SURREALDB_PASSWORD=,OPENNOTEBOOK_ENCRYPTION_KEY=" $CONFIG_FILE false
@@ -46379,6 +46780,8 @@ function checkAddAllNewSvcs()
   checkAddServiceToConfig "Kimai" "KIMAI_INIT_ENV=false,KIMAI_ADMIN_USERNAME=,KIMAI_ADMIN_EMAIL_ADDRESS=,KIMAI_ADMIN_PASSWORD=,KIMAI_DATABASE_NAME=,KIMAI_DATABASE_ROOT_PASSWORD=,KIMAI_DATABASE_USER=,KIMAI_DATABASE_USER_PASSWORD=,KIMAI_DATABASE_READONLYUSER=,KIMAI_DATABASE_READONLYUSER_PASSWORD=,KIMAI_REDIS_PASSWORD=,KIMAI_APP_SECRET=,KIMAI_ADMIN_API_KEY=" $CONFIG_FILE false
   checkAddServiceToConfig "Chatwoot" "CHATWOOT_INIT_ENV=false,CHATWOOT_ADMIN_USERNAME=,CHATWOOT_ADMIN_EMAIL_ADDRESS=,CHATWOOT_ADMIN_PASSWORD=,CHATWOOT_DATABASE_NAME=,CHATWOOT_DATABASE_USER=,CHATWOOT_DATABASE_USER_PASSWORD=,CHATWOOT_DATABASE_READONLYUSER=,CHATWOOT_DATABASE_READONLYUSER_PASSWORD=,CHATWOOT_REDIS_PASSWORD=,CHATWOOT_SECRET_KEY_BASE=,CHATWOOT_ADMIN_API_KEY=" $CONFIG_FILE false
   checkAddServiceToConfig "OpenDesign" "OPENDESIGN_INIT_ENV=false,OPENDESIGN_API_TOKEN=,OPENDESIGN_MCP_READONLY_KEY=,OPENDESIGN_MCP_SAFEWRITE_KEY=,OPENDESIGN_MCP_ALL_KEY=" $CONFIG_FILE false
+  checkAddServiceToConfig "Umami" "UMAMI_INIT_ENV=false,UMAMI_ADMIN_USERNAME=,UMAMI_ADMIN_PASSWORD=,UMAMI_ADMIN_API_KEY=,UMAMI_DATABASE_NAME=,UMAMI_DATABASE_USER=,UMAMI_DATABASE_USER_PASSWORD=,UMAMI_DATABASE_READONLYUSER=,UMAMI_DATABASE_READONLYUSER_PASSWORD=,UMAMI_REDIS_PASSWORD=,UMAMI_APP_SECRET=,UMAMI_2FA_ENCRYPTION_KEY=" $CONFIG_FILE false
+  checkAddServiceToConfig "DeerFlow" "DEERFLOW_INIT_ENV=false,DEERFLOW_ADMIN_USERNAME=,DEERFLOW_ADMIN_EMAIL_ADDRESS=,DEERFLOW_ADMIN_PASSWORD=,DEERFLOW_DATABASE_NAME=,DEERFLOW_DATABASE_USER=,DEERFLOW_DATABASE_USER_PASSWORD=,DEERFLOW_DATABASE_READONLYUSER=,DEERFLOW_DATABASE_READONLYUSER_PASSWORD=,DEERFLOW_REDIS_PASSWORD=,DEERFLOW_BETTER_AUTH_SECRET=,DEERFLOW_INTERNAL_AUTH_TOKEN=,DEERFLOW_AUTH_JWT_SECRET=,DEERFLOW_CREDENTIALS_KEY=,DEERFLOW_ADMIN_API_KEY=" $CONFIG_FILE false
 #ADD_NEW_ADD_SVC_CONFIG_HERE
   checkAddVarsToServiceConfig "Mailu" "MAILU_API_TOKEN=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "PhotoPrism" "PHOTOPRISM_INIT_ENV=false" $CONFIG_FILE false
@@ -46439,6 +46842,7 @@ function checkAddAllNewSvcs()
   checkAddVarsToServiceConfig "LightRAG" "LIGHTRAG_NEO4J_DATABASE=,LIGHTRAG_NEO4J_USER=,LIGHTRAG_NEO4J_PASSWORD=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "LiteLLM" "LITELLM_AUTH_KEY=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "CalDiy" "CALDIY_ADMIN_API_KEY=" $CONFIG_FILE false
+  checkAddVarsToServiceConfig "NocoDB" "NOCODB_ADMIN_API_KEY=" $CONFIG_FILE false
   initServicesCredentials
 }
 
@@ -107515,6 +107919,8 @@ function outputDBsList()
 "CalDiy" postgres caldiy-db $CALDIY_DATABASE_NAME $CALDIY_DATABASE_READONLYUSER $CALDIY_DATABASE_READONLYUSER_PASSWORD
 "Kimai" mysql kimai-db $KIMAI_DATABASE_NAME $KIMAI_DATABASE_READONLYUSER $KIMAI_DATABASE_READONLYUSER_PASSWORD
 "Chatwoot" postgres chatwoot-db $CHATWOOT_DATABASE_NAME $CHATWOOT_DATABASE_READONLYUSER $CHATWOOT_DATABASE_READONLYUSER_PASSWORD
+"Umami" postgres umami-db $UMAMI_DATABASE_NAME $UMAMI_DATABASE_READONLYUSER $UMAMI_DATABASE_READONLYUSER_PASSWORD
+"DeerFlow" postgres deerflow-db $DEERFLOW_DATABASE_NAME $DEERFLOW_DATABASE_READONLYUSER $DEERFLOW_DATABASE_READONLYUSER_PASSWORD
 #ADD_NEW_AISTACK_DB_IMPORT_HERE
 EOFAS
 }
@@ -108801,6 +109207,10 @@ function installNocoDB()
   if [ $? -ne 0 ]; then
     return 1
   fi
+  pullImage $(getScriptImageByContainerName nocodb-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
   set -e
   mkdir $HSHQ_STACKS_DIR/nocodb
   mkdir $HSHQ_STACKS_DIR/nocodb/data
@@ -108812,7 +109222,7 @@ function installNocoDB()
   addUserMailu alias $NOCODB_ADMIN_USERNAME $HOMESERVER_DOMAIN $EMAIL_ADMIN_EMAIL_ADDRESS
   NOCODB_ADMIN_PASSWORD_HASH=$(htpasswd -bnBC 10 "" $NOCODB_ADMIN_PASSWORD | tr -d ':\n')
   outputConfigNocoDB
-  installStack nocodb nocodb-app "Nest application successfully started" $HOME/nocodb.env
+  installStack nocodb nocodb-app "Nest application successfully started" $HOME/nocodb.env 3
   retVal=$?
   if [ $retVal -ne 0 ]; then
     return $retVal
@@ -108823,7 +109233,9 @@ function installNocoDB()
     updateConfigVar NOCODB_INIT_ENV $NOCODB_INIT_ENV
   fi
   sleep 3
+  addMCPServerLiteLLM "nocodb" "noco" "http://nocodb-mcp:80/mcp" http none ""
   addReadOnlyUserToDatabase NocoDB postgres nocodb-db $NOCODB_DATABASE_NAME $NOCODB_DATABASE_USER $NOCODB_DATABASE_USER_PASSWORD $HSHQ_STACKS_DIR/nocodb/dbexport $NOCODB_DATABASE_READONLYUSER $NOCODB_DATABASE_READONLYUSER_PASSWORD
+  initAdminKeyNocoDB
   if [ -z "$FMLNAME_NOCODB_APP" ]; then
     set +e
     echo "ERROR: Formal name is empty, returning..."
@@ -108913,18 +109325,6 @@ services:
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
       - v-nocodb-data:/usr/app/data
 
-  nocodb-redis:
-    image: $(getScriptImageByContainerName nocodb-redis)
-    container_name: nocodb-redis
-    restart: unless-stopped
-    security_opt:
-      - no-new-privileges:true
-    command: redis-server
-      --requirepass $NOCODB_REDIS_PASSWORD
-      --appendonly no
-    networks:
-      - int-nocodb-net
-
   nocodb-minio:
     image: $(getScriptImageByContainerName nocodb-minio)
     container_name: nocodb-minio
@@ -108958,6 +109358,34 @@ services:
       - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
       - \${PORTAINER_HSHQ_STACKS_DIR}/nocodb/minio:/data
 
+  nocodb-mcp:
+    image: $(getScriptImageByContainerName nocodb-mcp)
+    container_name: nocodb-mcp
+    hostname: nocodb-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-nocodb-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  nocodb-redis:
+    image: $(getScriptImageByContainerName nocodb-redis)
+    container_name: nocodb-redis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: redis-server
+      --requirepass $NOCODB_REDIS_PASSWORD
+      --appendonly no
+    networks:
+      - int-nocodb-net
+
 volumes:
   v-nocodb-data:
     driver: local
@@ -108978,6 +109406,9 @@ networks:
     external: true
   dock-dbs-net:
     name: dock-dbs
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
     external: true
   int-nocodb-net:
     driver: bridge
@@ -109016,7 +109447,67 @@ NC_REDIS_URL=redis://:$NOCODB_REDIS_PASSWORD@nocodb-redis:6379
 NC_INVITE_ONLY_SIGNUP=true
 NC_DISABLE_TELE=true
 NC_DISABLE_SUPPORT_CHAT=true
+NOCODB_BASE_URL=http://nocodb-app:8080
+MCP_SERVER_PORT=80
+ALLOW_ALL_AGGREGATE=false
+IS_STATEFUL=false
 EOFMT
+}
+
+function initAdminKeyNocoDB()
+{
+  docker exec -i nocodb-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -v admin_api_key="$1"
+  ' sh "$NOCODB_ADMIN_API_KEY" > /dev/null 2>&1 <<'SQL'
+BEGIN;
+
+INSERT INTO nc_api_tokens (
+  description,
+  base_id,
+  db_alias,
+  permissions,
+  token,
+  token_hash,
+  token_prefix,
+  expiry,
+  enabled,
+  fk_user_id,
+  fk_workspace_id,
+  fk_sso_client_id,
+  ip_allowlist,
+  created_at,
+  updated_at
+)
+SELECT
+  'MCP',
+  NULL,
+  NULL,
+  NULL,
+  NULL,
+  encode(sha256(convert_to(:'admin_api_key', 'UTF8')), 'hex'),
+  left(:'admin_api_key', 12),
+  NULL,
+  true,
+  u.id,
+  NULL,
+  NULL,
+  NULL,
+  NOW(),
+  NOW()
+FROM nc_users_v2 u
+WHERE u.roles LIKE '%super%'
+  AND COALESCE(u.blocked, false) = false
+  AND COALESCE(u.is_deleted, false) = false
+  AND u.deleted_at IS NULL
+ORDER BY u.created_at
+LIMIT 1
+ON CONFLICT (token_hash) DO NOTHING;
+
+COMMIT;
+
+SELECT id, description, token_prefix, fk_user_id, enabled
+FROM nc_api_tokens
+WHERE token_hash = encode(sha256(convert_to(:'admin_api_key', 'UTF8')), 'hex');
+SQL
 }
 
 function performUpdateNocoDB()
@@ -109038,9 +109529,21 @@ function performUpdateNocoDB()
       newVer=v2
       curImageList=mirror.gcr.io/postgres:16.9-bookworm,mirror.gcr.io/nocodb/nocodb:0.265.1,mirror.gcr.io/valkey/valkey:alpine3.23,ghcr.io/homeserverhq/minio:v1.0
       image_update_map[0]="mirror.gcr.io/postgres:16.9-bookworm,mirror.gcr.io/postgres:16.9-bookworm"
-      image_update_map[1]="mirror.gcr.io/nocodb/nocodb:0.265.1,mirror.gcr.io/nocodb/nocodb:0.265.1"
+      image_update_map[1]="mirror.gcr.io/nocodb/nocodb:0.265.1,mirror.gcr.io/nocodb/nocodb:2026.12.0"
       image_update_map[2]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
       image_update_map[3]="ghcr.io/homeserverhq/minio:v1.0,ghcr.io/homeserverhq/minio:v1.0"
+      upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing true mfUpdateNocoDBV3
+      perform_update_report="${perform_update_report}$stack_upgrade_report"
+      return
+    ;;
+    3)
+      newVer=v3
+      curImageList=mirror.gcr.io/postgres:16.9-bookworm,mirror.gcr.io/nocodb/nocodb:2026.12.0,mirror.gcr.io/valkey/valkey:alpine3.23,ghcr.io/homeserverhq/minio:v1.0,ghcr.io/homeserverhq/nocodb-mcp:v1.0
+      image_update_map[0]="mirror.gcr.io/postgres:16.9-bookworm,mirror.gcr.io/postgres:16.9-bookworm"
+      image_update_map[1]="mirror.gcr.io/nocodb/nocodb:2026.12.0,mirror.gcr.io/nocodb/nocodb:2026.12.0"
+      image_update_map[2]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
+      image_update_map[3]="ghcr.io/homeserverhq/minio:v1.0,ghcr.io/homeserverhq/minio:v1.0"
+      image_update_map[4]="ghcr.io/homeserverhq/nocodb-mcp:v1.0,ghcr.io/homeserverhq/nocodb-mcp:v1.0"
     ;;
     *)
       is_upgrade_error=true
@@ -109050,6 +109553,196 @@ function performUpdateNocoDB()
   esac
   upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
   perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+function mfUpdateNocoDBV3()
+{
+  addMCPServerLiteLLM "nocodb" "noco" "http://nocodb-mcp:80/mcp" http none ""
+  cat <<EOFMT > $HOME/nocodb-compose.yml
+$STACK_VERSION_PREFIX nocodb v3
+
+services:
+  nocodb-db:
+    image: mirror.gcr.io/postgres:16.9-bookworm
+    container_name: nocodb-db
+    hostname: nocodb-db
+    user: "\${PORTAINER_UID}:\${PORTAINER_GID}"
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 256mb
+    networks:
+      - int-nocodb-net
+      - dock-dbs-net
+    volumes:
+      - \${PORTAINER_HSHQ_STACKS_DIR}/nocodb/db:/var/lib/postgresql/data
+      - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/nocodb/dbexport:/dbexport
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.nocodb-hourly-db.schedule=@every 1h"
+      - "ofelia.job-exec.nocodb-hourly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.nocodb-hourly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.nocodb-hourly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.nocodb-hourly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.nocodb-hourly-db.email-from=NocoDB Hourly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.nocodb-hourly-db.mail-only-on-error=true"
+      - "ofelia.job-exec.nocodb-monthly-db.schedule=0 0 8 1 * *"
+      - "ofelia.job-exec.nocodb-monthly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.nocodb-monthly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.nocodb-monthly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.nocodb-monthly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.nocodb-monthly-db.email-from=NocoDB Monthly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.nocodb-monthly-db.mail-only-on-error=false"
+
+  nocodb-app:
+    image: mirror.gcr.io/nocodb/nocodb:2026.12.0
+    container_name: nocodb-app
+    hostname: nocodb-app
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - nocodb-db
+    networks:
+      - int-nocodb-net
+      - dock-ext-net
+      - dock-internalmail-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-nocodb-data:/usr/app/data
+
+  nocodb-minio:
+    image: ghcr.io/homeserverhq/minio:v1.0
+    container_name: nocodb-minio
+    hostname: nocodb-minio
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - nocodb-db
+    command: server /data
+    networks:
+      - int-nocodb-net
+    entrypoint: >
+      /bin/sh -c "
+        minio server /data --address ':9000' --console-address ':9001' &
+        MINIO_PID=\\\$!
+        while ! curl -s http://localhost:9000/minio/health/live; do
+          echo 'Waiting for MinIO to start...'
+          sleep 1
+        done
+        sleep 5
+        mc alias set minio http://localhost:9000 ${NOCODB_MINIO_KEY} ${NOCODB_MINIO_SECRET}
+        echo 'Creating bucket nocodb'
+        mc mb minio/nocodb
+        wait \\\$MINIO_PID
+      "
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/nocodb/minio:/data
+
+  nocodb-mcp:
+    image: ghcr.io/homeserverhq/nocodb-mcp:v1.0
+    container_name: nocodb-mcp
+    hostname: nocodb-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-nocodb-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  nocodb-redis:
+    image: mirror.gcr.io/valkey/valkey:alpine3.23
+    container_name: nocodb-redis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: redis-server
+      --requirepass $NOCODB_REDIS_PASSWORD
+      --appendonly no
+    networks:
+      - int-nocodb-net
+
+volumes:
+  v-nocodb-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/nocodb/data
+
+networks:
+  dock-proxy-net:
+    name: dock-proxy
+    external: true
+  dock-internalmail-net:
+    name: dock-internalmail
+    external: true
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-dbs-net:
+    name: dock-dbs
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-nocodb-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+
+EOFMT
+  cat <<EOFMT > $HOME/nocodb.env
+TZ=\${PORTAINER_TZ}
+POSTGRES_DB=$NOCODB_DATABASE_NAME
+POSTGRES_USER=$NOCODB_DATABASE_USER
+POSTGRES_PASSWORD=$NOCODB_DATABASE_USER_PASSWORD
+DATABASE_URL=postgres://$NOCODB_DATABASE_USER:$NOCODB_DATABASE_USER_PASSWORD@nocodb-db/$NOCODB_DATABASE_NAME
+NC_AUTH_JWT_SECRET=$NOCODB_AUTH_JWT_SECRET
+NC_ADMIN_EMAIL=$NOCODB_ADMIN_EMAIL_ADDRESS
+NC_ADMIN_PASSWORD=$NOCODB_ADMIN_PASSWORD
+MINIO_ROOT_USER=$NOCODB_MINIO_KEY
+MINIO_ROOT_PASSWORD=$NOCODB_MINIO_SECRET
+NC_S3_BUCKET_NAME=nocodb
+NC_S3_REGION=us-west-1
+NC_S3_ENDPOINT=http://nocodb-minio:9000
+NC_S3_ACCESS_KEY=$NOCODB_MINIO_KEY
+NC_S3_ACCESS_SECRET=$NOCODB_MINIO_SECRET
+NC_S3_FORCE_PATH_STYLE=true
+NC_SMTP_FROM=NocoDB $(getAdminEmailName) <$EMAIL_ADMIN_EMAIL_ADDRESS>
+NC_SMTP_HOST=$SMTP_HOSTNAME
+NC_SMTP_PORT=$SMTP_HOSTPORT
+NC_SMTP_SECURE=false
+NC_SMTP_IGNORE_TLS=true
+NC_SMTP_REJECT_UNAUTHORIZED=false
+NODE_ENV=production
+NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
+NC_PUBLIC_URL=https://$SUB_NOCODB_APP.$HOMESERVER_DOMAIN
+NC_REDIS_URL=redis://:$NOCODB_REDIS_PASSWORD@nocodb-redis:6379
+NC_INVITE_ONLY_SIGNUP=true
+NC_DISABLE_TELE=true
+NC_DISABLE_SUPPORT_CHAT=true
+NOCODB_BASE_URL=http://nocodb-app:8080
+MCP_SERVER_PORT=80
+ALLOW_ALL_AGGREGATE=false
+IS_STATEFUL=false
+EOFMT
 }
 
 # Ente
@@ -124959,7 +125652,7 @@ SecRule REQUEST_FILENAME "@rx ^/(?:assets|static|build|dist|_next|_nuxt|bundles?
 
 SecRule REQUEST_FILENAME "@rx [-.][A-Za-z0-9_-]{6,}\.(?:js|mjs|css|map|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)\$" "id:9103001,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetById=930130;REQUEST_FILENAME"
 
-SecRule SERVER_NAME "@rx ^$SUB_PRESENTON_APP\." "id:9102300,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
+SecRule SERVER_NAME "@rx ^$SUB_PRESENTON_APP\." "id:9102300,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
     SecRule REQUEST_URI "@rx ^/api/"
 
 SecAction "id:9103004,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetById=930120;ARGS_NAMES:/^json\./"
@@ -124973,6 +125666,9 @@ SecRule SERVER_NAME "@rx ^$SUB_OPENDESIGN_APP\." "id:9102600,phase:1,pass,nolog,
 
 SecRule SERVER_NAME "@rx ^$SUB_PENPOT\." "id:9102700,phase:1,pass,nolog,t:none,chain"
     SecRule REQUEST_URI "@rx ^/ws/" "ctl:ruleRemoveById=943120"
+
+SecRule SERVER_NAME "@rx ^$SUB_DEERFLOW_APP\." "id:9102800,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
+    SecRule REQUEST_URI "@rx ^/api/"
 
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/crowdsec/hshq-behavior.yaml
@@ -128454,6 +129150,1093 @@ function performUpdateOpenDesign()
       curImageList=ghcr.io/homeserverhq/open-design-app:v0.27.4,ghcr.io/homeserverhq/open-design-mcp:v0.27.4
       image_update_map[0]="ghcr.io/homeserverhq/open-design-app:v0.27.4,ghcr.io/homeserverhq/open-design-app:v0.27.4"
       image_update_map[1]="ghcr.io/homeserverhq/open-design-mcp:v0.27.4,ghcr.io/homeserverhq/open-design-mcp:v0.27.4"
+    ;;
+    *)
+      is_upgrade_error=true
+      perform_update_report="ERROR ($perform_stack_name): Unknown version (v$perform_stack_ver)"
+      return
+    ;;
+  esac
+  upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
+  perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+# Umami
+function installUmami()
+{
+  set +e
+  is_integrate_hshq=$1
+  checkDeleteStackAndDirectory umami "Umami"
+  cdRes=$?
+  if [ $cdRes -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName umami-db)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName umami-app)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName umami-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName umami-redis)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  set -e
+  mkdir $HSHQ_STACKS_DIR/umami
+  mkdir $HSHQ_STACKS_DIR/umami/db
+  mkdir $HSHQ_STACKS_DIR/umami/dbexport
+  chmod 777 $HSHQ_STACKS_DIR/umami/dbexport
+  initServicesCredentials
+  set +e
+  outputConfigUmami
+  installStack umami umami-app "Database is up to date" $HOME/umami.env 3
+  retVal=$?
+  if [ $retVal -ne 0 ]; then
+    return $retVal
+  fi
+  if ! [ "$UMAMI_INIT_ENV" = "true" ]; then
+    sendEmail -s "$FMLNAME_UMAMI_APP Admin Login Info" -b "$FMLNAME_UMAMI_APP Admin Username: $UMAMI_ADMIN_USERNAME\n$FMLNAME_UMAMI_APP Admin Password: $UMAMI_ADMIN_PASSWORD\n$FMLNAME_UMAMI_APP Admin API Key: $UMAMI_ADMIN_API_KEY\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
+    UMAMI_INIT_ENV=true
+    updateConfigVar UMAMI_INIT_ENV $UMAMI_INIT_ENV
+  fi
+  sleep 3
+  addMCPServerLiteLLM "umami" "uma" "http://umami-mcp:80/mcp" http none ""
+  addReadOnlyUserToDatabase Umami postgres umami-db $UMAMI_DATABASE_NAME $UMAMI_DATABASE_USER $UMAMI_DATABASE_USER_PASSWORD $HSHQ_STACKS_DIR/umami/dbexport $UMAMI_DATABASE_READONLYUSER $UMAMI_DATABASE_READONLYUSER_PASSWORD
+  initAdminUmami
+  if [ -z "$FMLNAME_UMAMI_APP" ]; then
+    set +e
+    echo "ERROR: Formal name is empty, returning..."
+    return 1
+  fi
+  set -e
+  inner_block=""
+  inner_block=$inner_block">>https://$SUB_UMAMI_APP.$HOMESERVER_DOMAIN {\n"
+  inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_SAFEHEADER\n"
+  inner_block=$inner_block">>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>reverse_proxy http://umami-app:3000 {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>respond 404\n"
+  inner_block=$inner_block">>}"
+  updateCaddyBlocks $SUB_UMAMI_APP $MANAGETLS_UMAMI_APP "$is_integrate_hshq" $NETDEFAULT_UMAMI_APP "$inner_block"
+  insertSubAuthelia $SUB_UMAMI_APP.$HOMESERVER_DOMAIN bypass
+  if ! [ "$is_integrate_hshq" = "false" ]; then
+    insertEnableSvcAll umami "$FMLNAME_UMAMI_APP" $USERTYPE_UMAMI_APP "https://$SUB_UMAMI_APP.$HOMESERVER_DOMAIN" "umami.png" "$(getHeimdallOrderFromSub $SUB_UMAMI_APP $USERTYPE_UMAMI_APP)"
+    restartAllCaddyContainers
+    checkAddDBConnection true umami "$FMLNAME_UMAMI_APP" postgres umami-db $UMAMI_DATABASE_NAME $UMAMI_DATABASE_USER $UMAMI_DATABASE_USER_PASSWORD
+  fi
+}
+
+function outputConfigUmami()
+{
+  cat <<EOFMT > $HOME/umami-compose.yml
+$STACK_VERSION_PREFIX umami $(getScriptStackVersion umami)
+
+services:
+  umami-db:
+    image: $(getScriptImageByContainerName umami-db)
+    container_name: umami-db
+    hostname: umami-db
+    user: "\${PORTAINER_UID}:\${PORTAINER_GID}"
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 256mb
+    networks:
+      - int-umami-net
+      - dock-dbs-net
+    volumes:
+      - \${PORTAINER_HSHQ_STACKS_DIR}/umami/db:/var/lib/postgresql/data
+      - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/umami/dbexport:/dbexport
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.umami-hourly-db.schedule=@every 1h"
+      - "ofelia.job-exec.umami-hourly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.umami-hourly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.umami-hourly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.umami-hourly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.umami-hourly-db.email-from=Umami Hourly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.umami-hourly-db.mail-only-on-error=true"
+      - "ofelia.job-exec.umami-monthly-db.schedule=0 0 8 1 * *"
+      - "ofelia.job-exec.umami-monthly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.umami-monthly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.umami-monthly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.umami-monthly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.umami-monthly-db.email-from=Umami Monthly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.umami-monthly-db.mail-only-on-error=false"
+
+  umami-app:
+    image: $(getScriptImageByContainerName umami-app)
+    container_name: umami-app
+    hostname: umami-app
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - umami-db
+    networks:
+      - int-umami-net
+      - dock-ext-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl http://localhost:3000/api/heartbeat"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  umami-mcp:
+    image: $(getScriptImageByContainerName umami-mcp)
+    container_name: umami-mcp
+    hostname: umami-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-umami-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  umami-redis:
+    image: $(getScriptImageByContainerName umami-redis)
+    container_name: umami-redis
+    hostname: umami-redis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: redis-server
+      --requirepass $UMAMI_REDIS_PASSWORD
+    networks:
+      - dock-dbs-net
+      - int-umami-net
+
+networks:
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-dbs-net:
+    name: dock-dbs
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-umami-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+
+EOFMT
+  cat <<EOFMT > $HOME/umami.env
+TZ=\${PORTAINER_TZ}
+POSTGRES_DB=$UMAMI_DATABASE_NAME
+POSTGRES_USER=$UMAMI_DATABASE_USER
+POSTGRES_PASSWORD=$UMAMI_DATABASE_USER_PASSWORD
+APP_SECRET=$UMAMI_APP_SECRET
+DATABASE_URL=postgresql://$UMAMI_DATABASE_USER:$UMAMI_DATABASE_USER_PASSWORD@umami-db:5432/$UMAMI_DATABASE_NAME
+DISABLE_BOT_CHECK=
+DISABLE_TELEMETRY=1
+DISABLE_UPDATES=1
+GEO_DATABASE_URL=https://github.com/opengeoip/databases/releases/latest/download/opengeoip-city.mmdb
+MCP_ENABLED=0
+REDIS_URL=redis://:$UMAMI_REDIS_PASSWORD@umami-redis:6379
+TRUSTED_PROXIES=${DOCKER_NETWORK_RESERVED_RANGE}${RELAYSERVER_WG_SV_IP:+,${RELAYSERVER_WG_SV_IP}/32}
+TWO_FACTOR_ENCRYPTION_KEY=$UMAMI_2FA_ENCRYPTION_KEY
+USE_UUIDV7=1
+UMAMI_BASE_URL=http://umami-app:3000
+MCP_SERVER_PORT=80
+ALLOW_ALL_AGGREGATE=false
+IS_STATEFUL=false
+EOFMT
+}
+
+function initAdminUmami()
+{
+  docker exec -i umami-db sh -c '
+    psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 \
+      -v admin_username="$1" \
+      -v admin_password="$2" \
+      -v admin_api_key="$3"
+  ' sh "$UMAMI_ADMIN_USERNAME" "$UMAMI_ADMIN_PASSWORD" "$UMAMI_ADMIN_API_KEY" > /dev/null 2>&1 <<'SQL'
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+BEGIN;
+
+UPDATE "user"
+SET username   = LOWER(:'admin_username'),
+    password   = crypt(:'admin_password', gen_salt('bf', 10)),
+    updated_at = NOW()
+WHERE user_id = '41e2b680-648e-4b09-bcd7-3e2b10c06264'
+  AND role = 'admin';
+
+INSERT INTO api_key (api_key_id, user_id, name, key_hash, key_prefix)
+VALUES (
+  gen_random_uuid(),
+  '41e2b680-648e-4b09-bcd7-3e2b10c06264',
+  'MCP',
+  encode(digest(:'admin_api_key', 'sha512'), 'hex'),
+  left(:'admin_api_key', 14)
+)
+ON CONFLICT (key_hash) DO NOTHING;
+
+COMMIT;
+
+SELECT user_id, username, role FROM "user"
+WHERE user_id = '41e2b680-648e-4b09-bcd7-3e2b10c06264';
+SQL
+}
+
+function performUpdateUmami()
+{
+  perform_stack_name=umami
+  prepPerformUpdate
+  if [ $? -ne 0 ]; then return 1; fi
+  # The current version is included as a placeholder for when the next version arrives.
+  case "$perform_stack_ver" in
+    1)
+      newVer=v1
+      curImageList=mirror.gcr.io/postgres:17.6,ghcr.io/umami-software/umami:3.5.1,mirror.gcr.io/valkey/valkey:alpine3.23,ghcr.io/homeserverhq/umami-mcp:v1.0
+      image_update_map[0]="mirror.gcr.io/postgres:17.6,mirror.gcr.io/postgres:17.6"
+      image_update_map[1]="ghcr.io/umami-software/umami:3.5.1,ghcr.io/umami-software/umami:3.5.1"
+      image_update_map[2]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
+      image_update_map[3]="ghcr.io/homeserverhq/umami-mcp:v1.0,ghcr.io/homeserverhq/umami-mcp:v1.0"
+    ;;
+    *)
+      is_upgrade_error=true
+      perform_update_report="ERROR ($perform_stack_name): Unknown version (v$perform_stack_ver)"
+      return
+    ;;
+  esac
+  upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
+  perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+# DeerFlow
+function installDeerFlow()
+{
+  set +e
+  is_integrate_hshq=$1
+  checkDeleteStackAndDirectory deerflow "DeerFlow"
+  cdRes=$?
+  if [ $cdRes -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName deerflow-db)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName deerflow-frontend)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName deerflow-gateway)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName deerflow-nginx)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName deerflow-redis)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName deerflow-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  set -e
+  mkdir $HSHQ_STACKS_DIR/deerflow
+  mkdir $HSHQ_STACKS_DIR/deerflow/config
+  mkdir $HSHQ_STACKS_DIR/deerflow/data
+  mkdir $HSHQ_STACKS_DIR/deerflow/skills
+  mkdir $HSHQ_STACKS_DIR/deerflow/db
+  mkdir $HSHQ_STACKS_DIR/deerflow/dbexport
+  chmod 777 $HSHQ_STACKS_DIR/deerflow/dbexport
+  mkdir -p $HSHQ_NONBACKUP_DIR/deerflow/redis
+  initServicesCredentials
+  set +e
+  addUserMailu alias $DEERFLOW_ADMIN_USERNAME $HOMESERVER_DOMAIN $EMAIL_ADMIN_EMAIL_ADDRESS
+  outputConfigDeerFlow
+  installStack deerflow deerflow-gateway "Application startup complete" $HOME/deerflow.env
+  retVal=$?
+  if [ $retVal -ne 0 ]; then
+    return $retVal
+  fi
+  if ! [ "$DEERFLOW_INIT_ENV" = "true" ]; then
+    sendEmail -s "$FMLNAME_DEERFLOW_APP Admin Login Info" -b "$FMLNAME_DEERFLOW_APP Admin Email: $DEERFLOW_ADMIN_EMAIL_ADDRESS\n$FMLNAME_DEERFLOW_APP Admin Password: $DEERFLOW_ADMIN_PASSWORD\n$FMLNAME_DEERFLOW_APP Admin API Key: $DEERFLOW_ADMIN_API_KEY\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
+    DEERFLOW_INIT_ENV=true
+    updateConfigVar DEERFLOW_INIT_ENV $DEERFLOW_INIT_ENV
+  fi
+  sleep 3
+  addMCPServerLiteLLM "deerflow" "dfl" "http://deerflow-mcp:80/mcp" http none ""
+  addReadOnlyUserToDatabase DeerFlow postgres deerflow-db $DEERFLOW_DATABASE_NAME $DEERFLOW_DATABASE_USER $DEERFLOW_DATABASE_USER_PASSWORD $HSHQ_STACKS_DIR/deerflow/dbexport $DEERFLOW_DATABASE_READONLYUSER $DEERFLOW_DATABASE_READONLYUSER_PASSWORD
+  addPrimaryUserDeerFlow "$DEERFLOW_ADMIN_EMAIL_ADDRESS" "$DEERFLOW_ADMIN_PASSWORD" "admin" "$DEERFLOW_ADMIN_API_KEY"
+  if [ -z "$FMLNAME_DEERFLOW_APP" ]; then
+    set +e
+    echo "ERROR: Formal name is empty, returning..."
+    return 1
+  fi
+  set -e
+  inner_block=""
+  inner_block=$inner_block">>https://$SUB_DEERFLOW_APP.$HOMESERVER_DOMAIN {\n"
+  inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_SAFEHEADER\n"
+  inner_block=$inner_block">>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>reverse_proxy http://deerflow-nginx:2026 {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>>>header_up X-Real-IP {client_ip}\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>respond 404\n"
+  inner_block=$inner_block">>}"
+  updateCaddyBlocks $SUB_DEERFLOW_APP $MANAGETLS_DEERFLOW_APP "$is_integrate_hshq" $NETDEFAULT_DEERFLOW_APP "$inner_block"
+  insertSubAuthelia $SUB_DEERFLOW_APP.$HOMESERVER_DOMAIN ${LDAP_PRIMARY_USER_GROUP_NAME}
+  if ! [ "$is_integrate_hshq" = "false" ]; then
+    insertEnableSvcAll deerflow "$FMLNAME_DEERFLOW_APP" $USERTYPE_DEERFLOW_APP "https://$SUB_DEERFLOW_APP.$HOMESERVER_DOMAIN" "deerflow.png" "$(getHeimdallOrderFromSub $SUB_DEERFLOW_APP $USERTYPE_DEERFLOW_APP)"
+    restartAllCaddyContainers
+    checkAddDBConnection true deerflow "$FMLNAME_DEERFLOW_APP" postgres deerflow-db $DEERFLOW_DATABASE_NAME $DEERFLOW_DATABASE_USER $DEERFLOW_DATABASE_USER_PASSWORD
+  fi
+}
+
+function outputConfigDeerFlow()
+{
+  cat <<EOFMT > $HOME/deerflow-compose.yml
+$STACK_VERSION_PREFIX deerflow $(getScriptStackVersion deerflow)
+
+services:
+  deerflow-db:
+    image: $(getScriptImageByContainerName deerflow-db)
+    container_name: deerflow-db
+    hostname: deerflow-db
+    user: "\${PORTAINER_UID}:\${PORTAINER_GID}"
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 256mb
+    networks:
+      - int-deerflow-net
+      - dock-dbs-net
+    volumes:
+      - \${PORTAINER_HSHQ_STACKS_DIR}/deerflow/db:/var/lib/postgresql/data
+      - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/deerflow/dbexport:/dbexport
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.deerflow-hourly-db.schedule=@every 1h"
+      - "ofelia.job-exec.deerflow-hourly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.deerflow-hourly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.deerflow-hourly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.deerflow-hourly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.deerflow-hourly-db.email-from=DeerFlow Hourly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.deerflow-hourly-db.mail-only-on-error=true"
+      - "ofelia.job-exec.deerflow-monthly-db.schedule=0 0 8 1 * *"
+      - "ofelia.job-exec.deerflow-monthly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.deerflow-monthly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.deerflow-monthly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.deerflow-monthly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.deerflow-monthly-db.email-from=DeerFlow Monthly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.deerflow-monthly-db.mail-only-on-error=false"
+
+  deerflow-frontend:
+    image: $(getScriptImageByContainerName deerflow-frontend)
+    container_name: deerflow-frontend
+    hostname: deerflow-frontend
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - deerflow-gateway
+    networks:
+      - int-deerflow-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  deerflow-gateway:
+    image: $(getScriptImageByContainerName deerflow-gateway)
+    container_name: deerflow-gateway
+    hostname: deerflow-gateway
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    stop_grace_period: 90s
+    command: sh -c "cd backend && PYTHONPATH=. exec uv run --no-sync uvicorn app.gateway.app:app --host 0.0.0.0 --port 8001 --workers 1 --timeout-graceful-shutdown 10"
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - deerflow-db
+      - deerflow-redis
+    networks:
+      - int-deerflow-net
+      - dock-ext-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/deerflow/config/config.yaml:/app/backend/config.yaml:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/deerflow/config/extensions_config.json:/app/backend/extensions_config.json
+      - \${PORTAINER_HSHQ_STACKS_DIR}/deerflow/skills:/app/skills:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/deerflow/data:/app/backend/.deer-flow
+
+  deerflow-nginx:
+    image: $(getScriptImageByContainerName deerflow-nginx)
+    container_name: deerflow-nginx
+    hostname: deerflow-nginx
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - deerflow-frontend
+      - deerflow-gateway
+    command: ["nginx","-g","daemon off;"]
+    networks:
+      - int-deerflow-net
+      - dock-proxy-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/deerflow/config/nginx.conf:/etc/nginx/nginx.conf:ro
+
+  deerflow-mcp:
+    image: $(getScriptImageByContainerName deerflow-mcp)
+    container_name: deerflow-mcp
+    hostname: deerflow-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-deerflow-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  deerflow-redis:
+    image: $(getScriptImageByContainerName deerflow-redis)
+    container_name: deerflow-redis
+    hostname: deerflow-redis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: redis-server
+      --requirepass $DEERFLOW_REDIS_PASSWORD
+      --appendonly yes
+    networks:
+      - dock-dbs-net
+      - int-deerflow-net
+    volumes:
+      - v-deerflow-redis:/data
+
+volumes:
+  v-deerflow-redis:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_NONBACKUP_DIR}/deerflow/redis
+
+networks:
+  dock-proxy-net:
+    name: dock-proxy
+    external: true
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-dbs-net:
+    name: dock-dbs
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-deerflow-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+
+EOFMT
+  cat <<EOFMT > $HOME/deerflow.env
+TZ=\${PORTAINER_TZ}
+POSTGRES_DB=$DEERFLOW_DATABASE_NAME
+POSTGRES_USER=$DEERFLOW_DATABASE_USER
+POSTGRES_PASSWORD=$DEERFLOW_DATABASE_USER_PASSWORD
+DEER_FLOW_POSTGRES_PASSWORD=$DEERFLOW_DATABASE_USER_PASSWORD
+DATABASE_URL=postgresql://$DEERFLOW_DATABASE_USER:$DEERFLOW_DATABASE_USER_PASSWORD@deerflow-db:5432/$DEERFLOW_DATABASE_NAME
+BETTER_AUTH_SECRET=${DEERFLOW_BETTER_AUTH_SECRET}
+DEER_FLOW_INTERNAL_GATEWAY_BASE_URL=http://deerflow-gateway:8001
+DEER_FLOW_HOME=/app/backend/.deer-flow
+DEER_FLOW_CONFIG_PATH=/app/backend/config.yaml
+DEER_FLOW_EXTENSIONS_CONFIG_PATH=/app/backend/extensions_config.json
+DEER_FLOW_PROJECT_ROOT=/app
+DEER_FLOW_STREAM_BRIDGE_REDIS_URL=redis://:$DEERFLOW_REDIS_PASSWORD@deerflow-redis:6379/0
+DEER_FLOW_CHANNELS_LANGGRAPH_URL=http://deerflow-gateway:8001/api
+DEER_FLOW_CHANNELS_GATEWAY_URL=http://deerflow-gateway:8001
+DEER_FLOW_INTERNAL_AUTH_TOKEN=$DEERFLOW_INTERNAL_AUTH_TOKEN
+DEER_FLOW_CREDENTIALS_KEY=$DEERFLOW_CREDENTIALS_KEY
+AUTH_JWT_SECRET=$DEERFLOW_AUTH_JWT_SECRET
+AUTH_TRUSTED_PROXIES=deerflow-nginx
+LITELLM_API_KEY=$LITELLM_AUTH_KEY
+BIND_HOST=0.0.0.0
+DEERFLOW_BASE_URL=http://deerflow-gateway:8001
+MCP_SERVER_PORT=80
+ALLOW_ALL_AGGREGATE=false
+IS_STATEFUL=false
+DEERFLOW_PUBLIC_URL=https://$SUB_DEERFLOW_APP.$HOMESERVER_DOMAIN
+EOFMT
+  cat <<EOFNG > $HSHQ_STACKS_DIR/deerflow/config/nginx.conf
+events {
+    worker_connections 1024;
+}
+pid /tmp/nginx.pid;
+http {
+    # Basic settings
+    sendfile on;
+    tcp_nopush on;
+    tcp_nodelay on;
+    keepalive_timeout 65;
+    types_hash_max_size 2048;
+
+    # Compress textual delivery only. SSE and already-compressed media are
+    # deliberately absent because buffering/compression hurts their latency.
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_min_length 1024;
+    gzip_comp_level 5;
+    gzip_types
+        text/css
+        text/javascript
+        application/javascript
+        application/json
+        application/xml
+        image/svg+xml;
+
+    # Logging
+    access_log /dev/stdout;
+    error_log /dev/stderr;
+
+    # Docker internal DNS (for resolving k3s hostname)
+    resolver 127.0.0.11 valid=10s ipv6=off;
+
+    # Preserve an upstream proxy's X-Forwarded-Proto so the Gateway sees the real
+    # client scheme when DeerFlow's nginx runs BEHIND another TLS-terminating
+    # reverse proxy (e.g. Pangolin/Traefik, Cloudflare, Caddy). Without this the
+    # Gateway treats HTTPS browser traffic as HTTP and rejects the login POST with
+    # 403 "Cross-site auth request denied" (Origin scheme mismatch), and also drops
+    # the Secure flag / max-age on session cookies. Falls back to \$scheme when nginx
+    # is itself the TLS edge (standalone \`make dev\` / Docker), so default
+    # deployments are unchanged.
+    map \$http_x_forwarded_proto \$forwarded_proto {
+        default    \$scheme;
+        "~*^https" https;
+    }
+
+    # Only mark frontend requests as connection upgrades when the browser
+    # actually requested one. Next.js dev HMR also uses long-lived HTTP
+    # streams, and forcing "Connection: upgrade" on those requests makes
+    # nginx treat the upstream response as an invalid upgrade handshake.
+    map \$http_upgrade \$connection_upgrade {
+        default upgrade;
+        ''      '';
+    }
+
+    # Loopback has two spellings and browsers scope cookies per host, so
+    # serving both "localhost" and "127.0.0.1" (or "[::1]") splits the login
+    # session into separate jars (#6156). Canonicalize on "localhost", the
+    # spelling every banner and doc prints, keeping the caller's port.
+    map \$http_host \$loopback_canonical_host {
+        default                                  "";
+        "127.0.0.1"                              "localhost";
+        "~*^127\.0\.0\.1:(?<loopback_port>\d+)\$" "localhost:\$loopback_port";
+        "[::1]"                                  "localhost";
+        "~*^\[::1\]:(?<loopback_port>\d+)\$"      "localhost:\$loopback_port";
+    }
+
+    # Safe methods only: redirecting an API POST would strand clients that
+    # do not re-send bodies across the redirect. A GET carrying an Upgrade
+    # header (a WebSocket handshake) must proxy straight through instead:
+    # WebSocket clients never follow the 301.
+    map \$request_method:\$http_upgrade:\$loopback_canonical_host \$loopback_origin {
+        default      "";
+        "~*^GET::."  \$loopback_canonical_host;
+        "~*^HEAD::." \$loopback_canonical_host;
+    }
+
+    # ── Main server (path-based routing) ─────────────────────────────────
+    server {
+        listen 2026 default_server;
+        server_name _;
+
+        set_real_ip_from $NET_WEBPROXY_SUBNET;
+        set_real_ip_from $NET_EXTERNAL_SUBNET;
+        real_ip_header X-Real-IP;
+
+        # Canonicalize the loopback origin (#6156); see the maps above.
+        if (\$loopback_origin != "") {
+            return 301 \$scheme://\$loopback_origin\$request_uri;
+        }
+
+        # Resolve Docker service names at request time to avoid stale upstream
+        # IPs when containers restart and receive new addresses.
+        set \$gateway_upstream deerflow-gateway:8001;
+        set \$frontend_upstream deerflow-frontend:3000;
+
+        # Default proxy settings for all locations (streaming/SSE support)
+        proxy_buffering off;
+        proxy_cache off;
+
+        # Keep the unified nginx endpoint same-origin by default. When split
+        # frontend/backend or port-forwarded deployments need browser CORS,
+        # configure the Gateway allowlist with GATEWAY_CORS_ORIGINS so CORS and
+        # CSRF origin checks stay aligned instead of approving every origin at
+        # the proxy layer.
+
+        # LangGraph-compatible API routes served by Gateway.
+        # Rewrites /api/langgraph/* to /api/* before proxying to Gateway.
+        location /api/langgraph/ {
+            rewrite ^/api/langgraph/(.*) /api/\$1 break;
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+
+            # Headers
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+            proxy_set_header Connection '';
+
+            # SSE/Streaming support
+            proxy_set_header X-Accel-Buffering no;
+
+            # Long chat/text-prompt support (issue #3952): a sufficiently long
+            # pasted prompt otherwise exceeds nginx's default 1m
+            # client_max_body_size, or gets spooled to a temp file via
+            # proxy_request_buffering before reaching Gateway -- on a non-root
+            # local run that temp directory may not be writable, producing a
+            # raw nginx 500 instead of a graceful application error. Mirrors
+            # the uploads location's fix below (same mechanism, sized for text
+            # prompts rather than binary file uploads).
+            client_max_body_size 20M;
+            proxy_request_buffering off;
+
+            # Timeouts for long-running requests
+            proxy_connect_timeout 600s;
+            proxy_send_timeout 600s;
+            proxy_read_timeout 600s;
+
+            # Chunked transfer encoding
+            chunked_transfer_encoding on;
+        }
+
+        # Custom API: Models endpoint
+        location /api/models {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+
+        }
+
+        # Custom API: Memory endpoint
+        location /api/memory {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+
+        }
+
+        # Custom API: MCP configuration endpoint
+        location /api/mcp {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+
+        }
+
+        # Admin-only local .skill archive upload from Settings.
+        location = /api/skills/install/upload {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+
+            client_max_body_size 101M;
+            proxy_request_buffering off;
+            proxy_read_timeout 600s;
+        }
+
+        # Custom API: Skills configuration endpoint
+        location /api/skills {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+
+            # Installing a .skill archive runs one LLM security scan per file, and a
+            # custom-skill edit or rollback runs one more; none sets its own timeout.
+            # The upload endpoint above already allows 600s for the same work.
+            proxy_read_timeout 600s;
+        }
+
+        # Custom API: Agents endpoint
+        location /api/agents {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+
+        }
+
+        # Thread uploads
+        location ~ ^/api/threads/[^/]+/uploads {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+
+            # Large file upload support
+            # Gateway counts file bytes only; leave room for multipart framing.
+            # If uploads.* is raised, raise this ceiling in all maintained nginx configs.
+            client_max_body_size 101M;
+            proxy_request_buffering off;
+
+            # Disable response buffering to avoid permission errors
+        }
+
+        # Allow multipart framing beyond the 100 MiB of queued attachments.
+        location ~ ^/api/threads/[^/]+/runs/[^/]+/inputs\$ {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+
+            client_max_body_size 101M;
+            proxy_request_buffering off;
+            proxy_read_timeout 600s;
+        }
+
+        # Custom API: Project documents (multipart upload, promote-from-thread,
+        # attach-to-thread, content download, delete). Without its own location
+        # the upload fell through to /api/ and nginx's 1m default rejected
+        # anything larger with a 413 before Gateway saw it, although Gateway
+        # allows uploads.max_file_size (50 MiB by default) on this route. Same
+        # ceiling and streaming settings as the thread uploads route above; the
+        # read timeout keeps what /api/ already granted these routes.
+        location ~ ^/api/projects/[^/]+/documents {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+
+            # Gateway counts file bytes only; leave room for multipart framing.
+            # If uploads.* is raised, raise this ceiling in all maintained nginx configs.
+            client_max_body_size 101M;
+            proxy_request_buffering off;
+            proxy_read_timeout 600s;
+        }
+
+        # Live browser stream is a WebSocket upgrade. It must be matched before
+        # the generic /api/threads regex below (which omits Upgrade/Connection
+        # forwarding and would downgrade it to plain HTTP).
+        location ~ ^/api/threads/[^/]+/browser/stream {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+            proxy_set_header Upgrade \$http_upgrade;
+            proxy_set_header Connection 'upgrade';
+            proxy_cache_bypass \$http_upgrade;
+
+            # Long-lived Live stream: keep the upgraded connection open.
+            proxy_connect_timeout 600s;
+            proxy_send_timeout 600s;
+            proxy_read_timeout 600s;
+        }
+
+        # Computer Use stream is a WebSocket upgrade. It must be matched before
+        # the generic /api/threads regex below (which omits Upgrade/Connection
+        # forwarding and would downgrade it to plain HTTP).
+        location ~ ^/api/threads/[^/]+/computer/stream {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+            proxy_set_header Upgrade \$http_upgrade;
+            proxy_set_header Connection 'upgrade';
+            proxy_cache_bypass \$http_upgrade;
+
+            # Long-lived Computer Use stream: keep the upgraded connection open.
+            proxy_connect_timeout 600s;
+            proxy_send_timeout 600s;
+            proxy_read_timeout 600s;
+        }
+
+        # Custom API: Other endpoints under /api/threads
+        location ~ ^/api/threads {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+
+            # /compact and /suggestions hold the response open for a model call,
+            # /runs/wait for a whole run. nginx's 60s default would 504 them mid-work:
+            # the compaction still commits, and the waited run is cancelled.
+            proxy_read_timeout 600s;
+        }
+
+        # API Documentation: Swagger UI
+        location /docs {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+
+        }
+
+        # API Documentation: ReDoc
+        location /redoc {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+
+        }
+
+        # API Documentation: OpenAPI Schema
+        location /openapi.json {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+
+        }
+
+        # Health check endpoint (gateway)
+        location /health {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+
+        }
+
+        # Audio recordings must reach the Gateway's bounded streaming reader.
+        location = /api/voice-input/transcribe {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+            client_max_body_size 25M;
+            proxy_request_buffering off;
+            proxy_read_timeout 150s;
+        }
+
+        # Catch-all for /api/ routes not covered above (e.g. /api/v1/auth/*).
+        # More specific prefix and regex locations above still take precedence.
+        location /api/ {
+            proxy_pass http://\$gateway_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+
+            # Disable buffering to avoid permission errors when nginx
+            # runs as a non-root user (e.g. local development).
+
+            # /api/runs/wait blocks on a whole run and /api/input-polish on a model
+            # call. nginx's 60s default would 504 them mid-work, and the waited run is
+            # cancelled on the disconnect.
+            proxy_read_timeout 600s;
+        }
+
+        # All other requests go to frontend
+        location / {
+            proxy_pass http://\$frontend_upstream;
+            proxy_http_version 1.1;
+
+            # Headers
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+            proxy_set_header Upgrade \$http_upgrade;
+            proxy_set_header Connection \$connection_upgrade;
+            proxy_cache_bypass \$http_upgrade;
+
+            # Timeouts
+            proxy_connect_timeout 600s;
+            proxy_send_timeout 600s;
+            proxy_read_timeout 600s;
+        }
+    }
+}
+EOFNG
+  cat <<EOFNG > $HSHQ_STACKS_DIR/deerflow/config/config.yaml
+config_version: 70
+
+recursion_limit: 1000
+max_recursion_limit: 1000
+
+models:
+  - name: litellm
+    display_name: LiteLLM
+    use: langchain_openai:ChatOpenAI
+    model: LongContext
+    base_url: http://litellm-proxy:4000/v1
+    api_key: \$LITELLM_API_KEY
+    request_timeout: 600.0
+    max_retries: 2
+    max_tokens: 16384
+    context_window: 192000
+
+sandbox:
+  use: deerflow.sandbox.local:LocalSandboxProvider
+
+database:
+  backend: postgres
+  postgres_url: \$DATABASE_URL
+
+run_events:
+  backend: db
+
+tool_groups:
+  - name: web
+  - name: file:read
+  - name: file:write
+
+tools:
+  - name: web_search
+    group: web
+    use: deerflow.community.searxng.tools:web_search_tool
+    base_url: http://searxng-app:8080
+    max_results: 5
+  - name: web_fetch
+    group: web
+    use: deerflow.community.jina_ai.tools:web_fetch_tool
+    timeout: 10
+  - name: image_search
+    group: web
+    use: deerflow.community.image_search.tools:image_search_tool
+    max_results: 5
+  - name: ls
+    group: file:read
+    use: deerflow.sandbox.tools:ls_tool
+  - name: read_file
+    group: file:read
+    use: deerflow.sandbox.tools:read_file_tool
+  - name: glob
+    group: file:read
+    use: deerflow.sandbox.tools:glob_tool
+    max_results: 200
+  - name: grep
+    group: file:read
+    use: deerflow.sandbox.tools:grep_tool
+    max_results: 100
+  - name: write_file
+    group: file:write
+    use: deerflow.sandbox.tools:write_file_tool
+  - name: str_replace
+    group: file:write
+    use: deerflow.sandbox.tools:str_replace_tool
+EOFNG
+  cat <<EOFNG > $HSHQ_STACKS_DIR/deerflow/config/extensions_config.json
+{
+  "mcpServers": {},
+  "skills": {}
+}
+EOFNG
+}
+
+function performUpdateDeerFlow()
+{
+  perform_stack_name=deerflow
+  prepPerformUpdate
+  if [ $? -ne 0 ]; then return 1; fi
+  # The current version is included as a placeholder for when the next version arrives.
+  case "$perform_stack_ver" in
+    1)
+      newVer=v1
+      curImageList=mirror.gcr.io/postgres:17.6,ghcr.io/bytedance/deer-flow-frontend:v2.2.0,ghcr.io/bytedance/deer-flow-backend:v2.2.0,mirror.gcr.io/nginx:1.31.2-alpine,mirror.gcr.io/valkey/valkey:alpine3.23
+      image_update_map[0]="mirror.gcr.io/postgres:17.6,mirror.gcr.io/postgres:17.6"
+      image_update_map[1]="ghcr.io/bytedance/deer-flow-frontend:v2.2.0,ghcr.io/bytedance/deer-flow-frontend:v2.2.0"
+      image_update_map[2]="ghcr.io/bytedance/deer-flow-backend:v2.2.0,ghcr.io/bytedance/deer-flow-backend:v2.2.0"
+      image_update_map[3]="mirror.gcr.io/nginx:1.31.2-alpine,mirror.gcr.io/nginx:1.31.2-alpine"
+      image_update_map[4]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
+      image_update_map[5]="ghcr.io/homeserverhq/deerflow-mcp:v1.0,ghcr.io/homeserverhq/deerflow-mcp:v1.0"
     ;;
     *)
       is_upgrade_error=true
@@ -137665,7 +139448,7 @@ EOFMT
 TZ=\${PORTAINER_TZ}
 LOGIN=$DBGATE_ADMIN_USERNAME
 PASSWORD=$DBGATE_ADMIN_PASSWORD
-CONNECTIONS=ActivePieces,Adminer,Automatisch,Budibase,Calcom,Discourse,Dolibarr,EasyAppointments,EspoCRM,Firefly,FrappeHR,FreshRSS,Ghost,Gitea,Gitlab,Guacamole,HomeAssistant,Huginn,Immich,Invidious,InvoiceNinja,InvoiceShelf,Kanboard,Keila,KillBill,KillBillAPI,Langfuse,Linkwarden,Mastodon,Matomo,Matrix,Mealie,MeshCentral,Metabase,MindsDB,MintHCM,n8n,Nextcloud,Odoo,Ombi,OpenProject,Paperless,Pastefy,PeerTube,Penpot,PhotoPrism,Piped,Pixelfed,Rallly,Revolt,Shlink,SpeedtestTrackerLocal,SpeedtestTrackerVPN,StandardNotes,Twenty,Vaultwarden,Wallabag,Wekan,Wikijs,WordPress,Yamtrack,Zammad,Zulip,Taiga,OpenSign,DocuSeal,ControlR,Akaunting,Axelor,Langflow,Firecrawl,LibreChat,OpenWebUI,Khoj,LobeChat,RAGFlow,Dify,MindsDB,WaterCrawl,Flowise,NocoDB,Ente,Morphic,DocsGPT,Memos,Speakr,Monica,AFFiNE,Joplin,Superset,LiteLLM,Langfuse,Skyvern,Wger,WorkoutCool,SuiteCRM,HedgeDoc,BasicMemory,Cognee,LightRAG,mdCollab,SecretSanta,CalDiy,Kimai,Chatwoot
+CONNECTIONS=ActivePieces,Adminer,Automatisch,Budibase,Calcom,Discourse,Dolibarr,EasyAppointments,EspoCRM,Firefly,FrappeHR,FreshRSS,Ghost,Gitea,Gitlab,Guacamole,HomeAssistant,Huginn,Immich,Invidious,InvoiceNinja,InvoiceShelf,Kanboard,Keila,KillBill,KillBillAPI,Langfuse,Linkwarden,Mastodon,Matomo,Matrix,Mealie,MeshCentral,Metabase,MindsDB,MintHCM,n8n,Nextcloud,Odoo,Ombi,OpenProject,Paperless,Pastefy,PeerTube,Penpot,PhotoPrism,Piped,Pixelfed,Rallly,Revolt,Shlink,SpeedtestTrackerLocal,SpeedtestTrackerVPN,StandardNotes,Twenty,Vaultwarden,Wallabag,Wekan,Wikijs,WordPress,Yamtrack,Zammad,Zulip,Taiga,OpenSign,DocuSeal,ControlR,Akaunting,Axelor,Langflow,Firecrawl,LibreChat,OpenWebUI,Khoj,LobeChat,RAGFlow,Dify,MindsDB,WaterCrawl,Flowise,NocoDB,Ente,Morphic,DocsGPT,Memos,Speakr,Monica,AFFiNE,Joplin,Superset,LiteLLM,Langfuse,Skyvern,Wger,WorkoutCool,SuiteCRM,HedgeDoc,BasicMemory,Cognee,LightRAG,mdCollab,SecretSanta,CalDiy,Kimai,Chatwoot,Umami,DeerFlow
 LABEL_ActivePieces=ActivePieces
 ENGINE_ActivePieces=postgres@dbgate-plugin-postgres
 SERVER_ActivePieces=activepieces-db
@@ -138387,6 +140170,20 @@ DATABASE_Chatwoot=CHATWOOT_DATABASE_NAME
 USER_Chatwoot=CHATWOOT_DATABASE_USER
 PASSWORD_Chatwoot=CHATWOOT_DATABASE_USER_PASSWORD
 PORT_Chatwoot=5432
+LABEL_Umami=Umami
+ENGINE_Umami=postgres@dbgate-plugin-postgres
+SERVER_Umami=umami-db
+DATABASE_Umami=UMAMI_DATABASE_NAME
+USER_Umami=UMAMI_DATABASE_USER
+PASSWORD_Umami=UMAMI_DATABASE_USER_PASSWORD
+PORT_Umami=5432
+LABEL_DeerFlow=DeerFlow
+ENGINE_DeerFlow=postgres@dbgate-plugin-postgres
+SERVER_DeerFlow=deerflow-db
+DATABASE_DeerFlow=DEERFLOW_DATABASE_NAME
+USER_DeerFlow=DEERFLOW_DATABASE_USER
+PASSWORD_DeerFlow=DEERFLOW_DATABASE_USER_PASSWORD
+PORT_DeerFlow=5432
 EOFMT
 #DBGATE_OUTPUT_CONFIG_ENV_END
 }
@@ -139335,6 +141132,22 @@ SQLPAD_CONNECTIONS__chatwoot__username=$CHATWOOT_DATABASE_USER
 SQLPAD_CONNECTIONS__chatwoot__password=$CHATWOOT_DATABASE_USER_PASSWORD
 SQLPAD_CONNECTIONS__chatwoot__multiStatementTransactionEnabled='false'
 SQLPAD_CONNECTIONS__chatwoot__idleTimeoutSeconds=900
+SQLPAD_CONNECTIONS__umami__name=Umami
+SQLPAD_CONNECTIONS__umami__driver=postgres
+SQLPAD_CONNECTIONS__umami__host=umami-db
+SQLPAD_CONNECTIONS__umami__database=$UMAMI_DATABASE_NAME
+SQLPAD_CONNECTIONS__umami__username=$UMAMI_DATABASE_USER
+SQLPAD_CONNECTIONS__umami__password=$UMAMI_DATABASE_USER_PASSWORD
+SQLPAD_CONNECTIONS__umami__multiStatementTransactionEnabled='false'
+SQLPAD_CONNECTIONS__umami__idleTimeoutSeconds=900
+SQLPAD_CONNECTIONS__deerflow__name=DeerFlow
+SQLPAD_CONNECTIONS__deerflow__driver=postgres
+SQLPAD_CONNECTIONS__deerflow__host=deerflow-db
+SQLPAD_CONNECTIONS__deerflow__database=$DEERFLOW_DATABASE_NAME
+SQLPAD_CONNECTIONS__deerflow__username=$DEERFLOW_DATABASE_USER
+SQLPAD_CONNECTIONS__deerflow__password=$DEERFLOW_DATABASE_USER_PASSWORD
+SQLPAD_CONNECTIONS__deerflow__multiStatementTransactionEnabled='false'
+SQLPAD_CONNECTIONS__deerflow__idleTimeoutSeconds=900
 EOFSP
 #SQLPAD_OUTPUT_CONFIG_ENV_END
 }
