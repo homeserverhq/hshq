@@ -33117,6 +33117,8 @@ function loadPinnedDockerImages()
   IMG_DEERFLOW_FRONTEND=ghcr.io/bytedance/deer-flow-frontend:v2.2.0
   IMG_DEERFLOW_GATEWAY=ghcr.io/bytedance/deer-flow-backend:v2.2.0
   IMG_DEERFLOW_MCP=ghcr.io/homeserverhq/deerflow-mcp:v1.0
+  IMG_UNOPIM_APP=mirror.gcr.io/webkul/unopim:3.1.4
+  IMG_UNOPIM_MCP=ghcr.io/homeserverhq/unopim-mcp:v1.0
 #ADD_NEW_IMAGES_HERE
 }
 
@@ -33510,6 +33512,8 @@ function getScriptStackVersion()
       echo "v1" ;;
     deerflow)
       echo "v1" ;;
+    unopim)
+      echo "v1" ;;
 #ADD_NEW_SCRIPT_STACK_VERSION_HERE
   esac
 }
@@ -33883,6 +33887,8 @@ function pullDockerImages()
   buildOrPullImage $IMG_DEERFLOW_FRONTEND
   buildOrPullImage $IMG_DEERFLOW_GATEWAY
   buildOrPullImage $IMG_DEERFLOW_MCP
+  buildOrPullImage $IMG_UNOPIM_APP
+  buildOrPullImage $IMG_UNOPIM_MCP
 #ADD_NEW_PULL_DOCKER_IMAGES_HERE
 }
 
@@ -36252,6 +36258,23 @@ DEERFLOW_CREDENTIALS_KEY=
 DEERFLOW_ADMIN_API_KEY=
 # DeerFlow (Service Details) END
 
+# UnoPim (Service Details) BEGIN
+UNOPIM_INIT_ENV=true
+UNOPIM_ADMIN_USERNAME=
+UNOPIM_ADMIN_EMAIL_ADDRESS=
+UNOPIM_ADMIN_PASSWORD=
+UNOPIM_DATABASE_NAME=
+UNOPIM_DATABASE_USER=
+UNOPIM_DATABASE_USER_PASSWORD=
+UNOPIM_DATABASE_READONLYUSER=
+UNOPIM_DATABASE_READONLYUSER_PASSWORD=
+UNOPIM_REDIS_PASSWORD=
+UNOPIM_APP_KEY=
+UNOPIM_ES_USER=
+UNOPIM_ES_PASS=
+UNOPIM_ADMIN_API_KEY=
+# UnoPim (Service Details) END
+
 # Service Details END
 EOFCF
 }
@@ -38044,7 +38067,7 @@ function initServicesCredentials()
     updateConfigVar MINTHCM_DATABASE_USER_PASSWORD $MINTHCM_DATABASE_USER_PASSWORD
   fi
   if [ -z "$MINTHCM_ES_USER" ]; then
-    MINTHCM_ES_USER=minthcm-user
+    MINTHCM_ES_USER=elastic
     updateConfigVar MINTHCM_ES_USER $MINTHCM_ES_USER
   fi
   if [ -z "$MINTHCM_ES_USER_PASSWORD" ]; then
@@ -38292,7 +38315,7 @@ function initServicesCredentials()
     updateConfigVar ZAMMAD_REDIS_PASSWORD $ZAMMAD_REDIS_PASSWORD
   fi
   if [ -z "$ZAMMAD_ES_USERNAME" ]; then
-    ZAMMAD_ES_USERNAME=zammad-es-user
+    ZAMMAD_ES_USERNAME=elastic
     updateConfigVar ZAMMAD_ES_USERNAME $ZAMMAD_ES_USERNAME
   fi
   if [ -z "$ZAMMAD_ES_PASSWORD" ]; then
@@ -41759,6 +41782,54 @@ function initServicesCredentials()
     DEERFLOW_ADMIN_API_KEY="dfp_$(openssl rand -base64 48 | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-43)"
     updateConfigVar DEERFLOW_ADMIN_API_KEY $DEERFLOW_ADMIN_API_KEY
   fi
+  if [ -z "$UNOPIM_ADMIN_USERNAME" ]; then
+    UNOPIM_ADMIN_USERNAME=$ADMIN_USERNAME_BASE"_unopim"
+    updateConfigVar UNOPIM_ADMIN_USERNAME $UNOPIM_ADMIN_USERNAME
+  fi
+  if [ -z "$UNOPIM_ADMIN_EMAIL_ADDRESS" ]; then
+    UNOPIM_ADMIN_EMAIL_ADDRESS=$UNOPIM_ADMIN_USERNAME@$HOMESERVER_DOMAIN
+    updateConfigVar UNOPIM_ADMIN_EMAIL_ADDRESS $UNOPIM_ADMIN_EMAIL_ADDRESS
+  fi
+  if [ -z "$UNOPIM_ADMIN_PASSWORD" ]; then
+    UNOPIM_ADMIN_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar UNOPIM_ADMIN_PASSWORD $UNOPIM_ADMIN_PASSWORD
+  fi
+  if [ -z "$UNOPIM_DATABASE_NAME" ]; then
+    UNOPIM_DATABASE_NAME=unopimdb
+    updateConfigVar UNOPIM_DATABASE_NAME $UNOPIM_DATABASE_NAME
+  fi
+  if [ -z "$UNOPIM_DATABASE_USER" ]; then
+    UNOPIM_DATABASE_USER=unopim-user
+    updateConfigVar UNOPIM_DATABASE_USER $UNOPIM_DATABASE_USER
+  fi
+  if [ -z "$UNOPIM_DATABASE_USER_PASSWORD" ]; then
+    UNOPIM_DATABASE_USER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar UNOPIM_DATABASE_USER_PASSWORD $UNOPIM_DATABASE_USER_PASSWORD
+  fi
+  if [ -z "$UNOPIM_DATABASE_READONLYUSER" ]; then
+    UNOPIM_DATABASE_READONLYUSER=unopim-readonly
+    updateConfigVar UNOPIM_DATABASE_READONLYUSER $UNOPIM_DATABASE_READONLYUSER
+  fi
+  if [ -z "$UNOPIM_DATABASE_READONLYUSER_PASSWORD" ]; then
+    UNOPIM_DATABASE_READONLYUSER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar UNOPIM_DATABASE_READONLYUSER_PASSWORD $UNOPIM_DATABASE_READONLYUSER_PASSWORD
+  fi
+  if [ -z "$UNOPIM_REDIS_PASSWORD" ]; then
+    UNOPIM_REDIS_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar UNOPIM_REDIS_PASSWORD $UNOPIM_REDIS_PASSWORD
+  fi
+  if [ -z "$UNOPIM_APP_KEY" ]; then
+    UNOPIM_APP_KEY="base64:$(openssl rand -base64 32)"
+    updateConfigVar UNOPIM_APP_KEY $UNOPIM_APP_KEY
+  fi
+  if [ -z "$UNOPIM_ES_USER" ]; then
+    UNOPIM_ES_USER=elastic
+    updateConfigVar UNOPIM_ES_USER $UNOPIM_ES_USER
+  fi
+  if [ -z "$UNOPIM_ES_PASS" ]; then
+    UNOPIM_ES_PASS=$(pwgen -c -n 32 1)
+    updateConfigVar UNOPIM_ES_PASS $UNOPIM_ES_PASS
+  fi
 #ADD_NEW_SVC_CREDENTIALS_HERE
   # RelayServer credentials
   if [ -z "$CLIENTDNS_USER1_ADMIN_USERNAME" ]; then
@@ -42234,6 +42305,7 @@ function initServiceVars()
   checkAddSvc "SVCD_OPENDESIGN_APP=opendesign,opendesign,primary,user,OpenDesign,opendesign,hshq"
   checkAddSvc "SVCD_UMAMI_APP=umami,umami,primary,admin,Umami,umami,hshq"
   checkAddSvc "SVCD_DEERFLOW_APP=deerflow,deerflow,primary,user,DeerFlow,deerflow,hshq"
+  checkAddSvc "SVCD_UNOPIM_APP=unopim,unopim,primary,user,UnoPim,unopim,hshq"
 #ADD_NEW_SVC_VARS_HERE
   set -e
 }
@@ -42626,6 +42698,8 @@ function installStackByName()
       installUmami $is_integrate ;;
     deerflow)
       installDeerFlow $is_integrate ;;
+    unopim)
+      installUnoPim $is_integrate ;;
 #ADD_NEW_INSTALL_STACK_HERE
   esac
   stack_install_retval=$?
@@ -43032,6 +43106,8 @@ function performUpdateStackByName()
       performUpdateUmami ;;
     deerflow)
       performUpdateDeerFlow ;;
+    unopim)
+      performUpdateUnoPim ;;
 #ADD_NEW_PERFORM_UPDATE_STACK_HERE
   esac
 }
@@ -43249,6 +43325,7 @@ function getAutheliaBlock()
   retval="${retval}        - $SUB_CHATWOOT_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_OPENDESIGN_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_DEERFLOW_APP.$HOMESERVER_DOMAIN\n"
+  retval="${retval}        - $SUB_UNOPIM_APP.$HOMESERVER_DOMAIN\n"
 #ADD_NEW_AUTHELIA_PRIMARY_HERE
   retval="${retval}# Authelia ${LDAP_PRIMARY_USER_GROUP_NAME} END\n"
   retval="${retval}      policy: one_factor\n"
@@ -43515,6 +43592,7 @@ function emailVaultwardenCredentials()
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_OPENDESIGN_APP}-Admin" https://$SUB_OPENDESIGN_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV open-design $OPENDESIGN_API_TOKEN)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_UMAMI_APP}-Admin" https://$SUB_UMAMI_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $UMAMI_ADMIN_USERNAME $UMAMI_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_DEERFLOW_APP}-Admin" https://$SUB_DEERFLOW_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $DEERFLOW_ADMIN_EMAIL_ADDRESS $DEERFLOW_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_UNOPIM_APP}-Admin" https://$SUB_UNOPIM_APP.$HOMESERVER_DOMAIN/admin/login $HOMESERVER_ABBREV $UNOPIM_ADMIN_USERNAME $UNOPIM_ADMIN_PASSWORD)"\n"
 #ADD_NEW_VW_CREDS_HERE
 
   # RelayServer
@@ -43748,6 +43826,7 @@ function emailFormattedCredentials()
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_OPENDESIGN_APP}-Admin" https://$SUB_OPENDESIGN_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV open-design $OPENDESIGN_API_TOKEN)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_UMAMI_APP}-Admin" https://$SUB_UMAMI_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $UMAMI_ADMIN_USERNAME $UMAMI_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_DEERFLOW_APP}-Admin" https://$SUB_DEERFLOW_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $DEERFLOW_ADMIN_EMAIL_ADDRESS $DEERFLOW_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_UNOPIM_APP}-Admin" https://$SUB_UNOPIM_APP.$HOMESERVER_DOMAIN/admin/login $HOMESERVER_ABBREV $UNOPIM_ADMIN_USERNAME $UNOPIM_ADMIN_PASSWORD)"\n"
 #ADD_NEW_FMT_CREDS_HERE
 
   # RelayServer
@@ -44524,6 +44603,9 @@ function getHeimdallOrderFromSub()
     "$SUB_DEERFLOW_APP")
       order_num=220
       ;;
+    "$SUB_UNOPIM_APP")
+      order_num=221
+      ;;
 #ADD_NEW_HEIMDALL_ORDER_HERE
     "$SUB_ADGUARD.$INT_DOMAIN_PREFIX")
       order_num=900
@@ -44574,18 +44656,18 @@ function initServiceDefaults()
 {
 #INIT_SERVICE_DEFAULTS_BEGIN
   HSHQ_REQUIRED_STACKS=adguard,authelia,duplicati,heimdall,mailu,openldap,portainer,syncthing,ofelia,uptimekuma
-  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
+  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
   DS_MEM_LOW=minimal
-  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
-  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
-  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
-  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
-  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
-  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
-  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
-  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
-  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
-  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow
+  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
+  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
+  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
+  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
+  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
+  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
+  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
+  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
+  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
+  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
 #INIT_SERVICE_DEFAULTS_END
   if [ "$IS_HSHQ_DEV_TEST" = "true" ]; then
     HSHQ_OPTIONAL_STACKS=${HSHQ_OPTIONAL_STACKS},surfsense,ente,comfyui,perplexica,morphic,skyvern,openrag,openskills,sillytavern,suitecrm,secretsanta
@@ -46535,6 +46617,21 @@ function getScriptImageByContainerName()
     "deerflow-mcp")
       container_image=$IMG_DEERFLOW_MCP
       ;;
+    "unopim-db")
+      container_image=mirror.gcr.io/postgres:17.6
+      ;;
+    "unopim-app")
+      container_image=$IMG_UNOPIM_APP
+      ;;
+    "unopim-elasticsearch")
+      container_image=mirror.gcr.io/elasticsearch:8.19.26
+      ;;
+    "unopim-mcp")
+      container_image=$IMG_UNOPIM_MCP
+      ;;
+    "unopim-redis")
+      container_image=mirror.gcr.io/valkey/valkey:alpine3.23
+      ;;
 #ADD_NEW_SCRIPT_IMG_BY_NAME_HERE
     *)
       ;;
@@ -46782,6 +46879,7 @@ function checkAddAllNewSvcs()
   checkAddServiceToConfig "OpenDesign" "OPENDESIGN_INIT_ENV=false,OPENDESIGN_API_TOKEN=,OPENDESIGN_MCP_READONLY_KEY=,OPENDESIGN_MCP_SAFEWRITE_KEY=,OPENDESIGN_MCP_ALL_KEY=" $CONFIG_FILE false
   checkAddServiceToConfig "Umami" "UMAMI_INIT_ENV=false,UMAMI_ADMIN_USERNAME=,UMAMI_ADMIN_PASSWORD=,UMAMI_ADMIN_API_KEY=,UMAMI_DATABASE_NAME=,UMAMI_DATABASE_USER=,UMAMI_DATABASE_USER_PASSWORD=,UMAMI_DATABASE_READONLYUSER=,UMAMI_DATABASE_READONLYUSER_PASSWORD=,UMAMI_REDIS_PASSWORD=,UMAMI_APP_SECRET=,UMAMI_2FA_ENCRYPTION_KEY=" $CONFIG_FILE false
   checkAddServiceToConfig "DeerFlow" "DEERFLOW_INIT_ENV=false,DEERFLOW_ADMIN_USERNAME=,DEERFLOW_ADMIN_EMAIL_ADDRESS=,DEERFLOW_ADMIN_PASSWORD=,DEERFLOW_DATABASE_NAME=,DEERFLOW_DATABASE_USER=,DEERFLOW_DATABASE_USER_PASSWORD=,DEERFLOW_DATABASE_READONLYUSER=,DEERFLOW_DATABASE_READONLYUSER_PASSWORD=,DEERFLOW_REDIS_PASSWORD=,DEERFLOW_BETTER_AUTH_SECRET=,DEERFLOW_INTERNAL_AUTH_TOKEN=,DEERFLOW_AUTH_JWT_SECRET=,DEERFLOW_CREDENTIALS_KEY=,DEERFLOW_ADMIN_API_KEY=" $CONFIG_FILE false
+  checkAddServiceToConfig "UnoPim" "UNOPIM_INIT_ENV=false,UNOPIM_ADMIN_USERNAME=,UNOPIM_ADMIN_EMAIL_ADDRESS=,UNOPIM_ADMIN_PASSWORD=,UNOPIM_DATABASE_NAME=,UNOPIM_DATABASE_USER=,UNOPIM_DATABASE_USER_PASSWORD=,UNOPIM_DATABASE_READONLYUSER=,UNOPIM_DATABASE_READONLYUSER_PASSWORD=,UNOPIM_REDIS_PASSWORD=,UNOPIM_APP_KEY=,UNOPIM_ES_USER=,UNOPIM_ES_PASS=,UNOPIM_ADMIN_API_KEY=" $CONFIG_FILE false
 #ADD_NEW_ADD_SVC_CONFIG_HERE
   checkAddVarsToServiceConfig "Mailu" "MAILU_API_TOKEN=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "PhotoPrism" "PHOTOPRISM_INIT_ENV=false" $CONFIG_FILE false
@@ -107921,6 +108019,7 @@ function outputDBsList()
 "Chatwoot" postgres chatwoot-db $CHATWOOT_DATABASE_NAME $CHATWOOT_DATABASE_READONLYUSER $CHATWOOT_DATABASE_READONLYUSER_PASSWORD
 "Umami" postgres umami-db $UMAMI_DATABASE_NAME $UMAMI_DATABASE_READONLYUSER $UMAMI_DATABASE_READONLYUSER_PASSWORD
 "DeerFlow" postgres deerflow-db $DEERFLOW_DATABASE_NAME $DEERFLOW_DATABASE_READONLYUSER $DEERFLOW_DATABASE_READONLYUSER_PASSWORD
+"UnoPim" postgres unopim-db $UNOPIM_DATABASE_NAME $UNOPIM_DATABASE_READONLYUSER $UNOPIM_DATABASE_READONLYUSER_PASSWORD
 #ADD_NEW_AISTACK_DB_IMPORT_HERE
 EOFAS
 }
@@ -130248,6 +130347,875 @@ function performUpdateDeerFlow()
   perform_update_report="${perform_update_report}$stack_upgrade_report"
 }
 
+# UnoPim
+function installUnoPim()
+{
+  set +e
+  is_integrate_hshq=$1
+  checkDeleteStackAndDirectory unopim "UnoPim"
+  cdRes=$?
+  if [ $cdRes -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName unopim-db)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName unopim-app)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName unopim-elasticsearch)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName unopim-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName unopim-redis)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  set -e
+  mkdir $HSHQ_STACKS_DIR/unopim
+  mkdir $HSHQ_STACKS_DIR/unopim/data
+  mkdir $HSHQ_STACKS_DIR/unopim/config
+  mkdir $HSHQ_STACKS_DIR/unopim/elasticsearch
+  mkdir $HSHQ_STACKS_DIR/unopim/db
+  mkdir $HSHQ_STACKS_DIR/unopim/dbexport
+  chmod 777 $HSHQ_STACKS_DIR/unopim/dbexport
+  initServicesCredentials
+  set +e
+  addUserMailu alias $UNOPIM_ADMIN_USERNAME $HOMESERVER_DOMAIN $EMAIL_ADMIN_EMAIL_ADDRESS
+  UNOPIM_ADMIN_PASSWORD_HASH=$(htpasswd -bnBC 10 "" $UNOPIM_ADMIN_PASSWORD | tr -d ':\n')
+  outputConfigUnoPim
+  installStack unopim unopim-app "UnoPim ready on" $HOME/unopim.env
+  retVal=$?
+  if [ $retVal -ne 0 ]; then
+    return $retVal
+  fi
+  if ! [ "$UNOPIM_INIT_ENV" = "true" ]; then
+    UNOPIM_INIT_ENV=true
+    updateConfigVar UNOPIM_INIT_ENV $UNOPIM_INIT_ENV
+  fi
+  sleep 3
+  addMCPServerLiteLLM "unopim" "uno" "http://unopim-mcp:80/mcp" http none ""
+  addReadOnlyUserToDatabase UnoPim postgres unopim-db $UNOPIM_DATABASE_NAME $UNOPIM_DATABASE_USER $UNOPIM_DATABASE_USER_PASSWORD $HSHQ_STACKS_DIR/unopim/dbexport $UNOPIM_DATABASE_READONLYUSER $UNOPIM_DATABASE_READONLYUSER_PASSWORD
+  UNOPIM_ADMIN_API_KEY="$(generateAPITokenUnoPim $UNOPIM_ADMIN_EMAIL_ADDRESS)"
+  configureAIUnoPim
+  updateConfigVar UNOPIM_ADMIN_API_KEY "$UNOPIM_ADMIN_API_KEY"
+  sendEmail -s "$FMLNAME_UNOPIM_APP Admin Login Info" -b "$FMLNAME_UNOPIM_APP Admin Email: $UNOPIM_ADMIN_EMAIL_ADDRESS\n$FMLNAME_UNOPIM_APP Admin Password: $UNOPIM_ADMIN_PASSWORD\n$FMLNAME_UNOPIM_APP Admin API Token: $UNOPIM_ADMIN_API_KEY\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
+  if [ -z "$FMLNAME_UNOPIM_APP" ]; then
+    set +e
+    echo "ERROR: Formal name is empty, returning..."
+    return 1
+  fi
+  set -e
+  inner_block=""
+  inner_block=$inner_block">>https://$SUB_UNOPIM_APP.$HOMESERVER_DOMAIN {\n"
+  inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_SAFEHEADER\n"
+  inner_block=$inner_block">>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>reverse_proxy http://unopim-app:80 {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>respond 404\n"
+  inner_block=$inner_block">>}"
+  updateCaddyBlocks $SUB_UNOPIM_APP $MANAGETLS_UNOPIM_APP "$is_integrate_hshq" $NETDEFAULT_UNOPIM_APP "$inner_block"
+  insertSubAuthelia $SUB_UNOPIM_APP.$HOMESERVER_DOMAIN ${LDAP_PRIMARY_USER_GROUP_NAME}
+  if ! [ "$is_integrate_hshq" = "false" ]; then
+    insertEnableSvcAll unopim "$FMLNAME_UNOPIM_APP" $USERTYPE_UNOPIM_APP "https://$SUB_UNOPIM_APP.$HOMESERVER_DOMAIN" "unopim.png" "$(getHeimdallOrderFromSub $SUB_UNOPIM_APP $USERTYPE_UNOPIM_APP)"
+    restartAllCaddyContainers
+    checkAddDBConnection true unopim "$FMLNAME_UNOPIM_APP" postgres unopim-db $UNOPIM_DATABASE_NAME $UNOPIM_DATABASE_USER $UNOPIM_DATABASE_USER_PASSWORD
+  fi
+}
+
+function outputConfigUnoPim()
+{
+  cat <<EOFMT > $HOME/unopim-compose.yml
+$STACK_VERSION_PREFIX unopim $(getScriptStackVersion unopim)
+
+services:
+  unopim-db:
+    image: $(getScriptImageByContainerName unopim-db)
+    container_name: unopim-db
+    hostname: unopim-db
+    user: "\${PORTAINER_UID}:\${PORTAINER_GID}"
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 256mb
+    networks:
+      - int-unopim-net
+      - dock-dbs-net
+    volumes:
+      - \${PORTAINER_HSHQ_STACKS_DIR}/unopim/db:/var/lib/postgresql/data
+      - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportPostgres.sh:/exportDB.sh:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/unopim/dbexport:/dbexport
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.unopim-hourly-db.schedule=@every 1h"
+      - "ofelia.job-exec.unopim-hourly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.unopim-hourly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.unopim-hourly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.unopim-hourly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.unopim-hourly-db.email-from=UnoPim Hourly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.unopim-hourly-db.mail-only-on-error=true"
+      - "ofelia.job-exec.unopim-monthly-db.schedule=0 0 8 1 * *"
+      - "ofelia.job-exec.unopim-monthly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.unopim-monthly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.unopim-monthly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.unopim-monthly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.unopim-monthly-db.email-from=UnoPim Monthly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.unopim-monthly-db.mail-only-on-error=false"
+
+  unopim-app:
+    image: $(getScriptImageByContainerName unopim-app)
+    container_name: unopim-app
+    hostname: unopim-app
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - unopim-db
+      - unopim-redis
+    networks:
+      - int-unopim-net
+      - dock-ext-net
+      - dock-internalmail-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-unopim-data:/var/www/html/storage
+      - \${PORTAINER_HSHQ_STACKS_DIR}/unopim/config/SafeWebhookUrl.php:/var/www/html/packages/Webkul/Webhook/src/Validators/SafeWebhookUrl.php:ro
+    healthcheck:
+      test: ["CMD-SHELL", "php -r 'exit(@fsockopen(\"127.0.0.1\", 80) ? 0 : 1);'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  unopim-queue:
+    image: $(getScriptImageByContainerName unopim-app)
+    container_name: unopim-queue
+    hostname: unopim-queue
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - unopim-app
+    command: php artisan queue:work --queue=webhooks,system,completeness,default,publication --tries=3
+    networks:
+      - int-unopim-net
+      - dock-ext-net
+      - dock-internalmail-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-unopim-data:/var/www/html/storage
+      - \${PORTAINER_HSHQ_STACKS_DIR}/unopim/config/SafeWebhookUrl.php:/var/www/html/packages/Webkul/Webhook/src/Validators/SafeWebhookUrl.php:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'artisan queue:work' >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  unopim-scheduler:
+    image: $(getScriptImageByContainerName unopim-app)
+    container_name: unopim-scheduler
+    hostname: unopim-scheduler
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - unopim-app
+    command: php artisan schedule:work
+    networks:
+      - int-unopim-net
+      - dock-ext-net
+      - dock-internalmail-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-unopim-data:/var/www/html/storage
+      - \${PORTAINER_HSHQ_STACKS_DIR}/unopim/config/SafeWebhookUrl.php:/var/www/html/packages/Webkul/Webhook/src/Validators/SafeWebhookUrl.php:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'artisan schedule:work' >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+
+  unopim-elasticsearch:
+    image: $(getScriptImageByContainerName unopim-elasticsearch)
+    container_name: unopim-elasticsearch
+    hostname: unopim-elasticsearch
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-unopim-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-unopim-elasticsearch:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200 >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+
+  unopim-mcp:
+    image: $(getScriptImageByContainerName unopim-mcp)
+    container_name: unopim-mcp
+    hostname: unopim-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-unopim-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  unopim-redis:
+    image: $(getScriptImageByContainerName unopim-redis)
+    container_name: unopim-redis
+    hostname: unopim-redis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: redis-server
+      --requirepass $UNOPIM_REDIS_PASSWORD
+    networks:
+      - dock-dbs-net
+      - int-unopim-net
+
+volumes:
+  v-unopim-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/unopim/data
+  v-unopim-elasticsearch:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/unopim/elasticsearch
+
+networks:
+  dock-internalmail-net:
+    name: dock-internalmail
+    external: true
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-dbs-net:
+    name: dock-dbs
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-unopim-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+
+EOFMT
+  cat <<EOFMT > $HOME/unopim.env
+TZ=\${PORTAINER_TZ}
+POSTGRES_DB=$UNOPIM_DATABASE_NAME
+POSTGRES_USER=$UNOPIM_DATABASE_USER
+POSTGRES_PASSWORD=$UNOPIM_DATABASE_USER_PASSWORD
+DB_CONNECTION=pgsql
+DB_HOST=unopim-db
+DB_PORT=5432
+DB_DATABASE=$UNOPIM_DATABASE_NAME
+DB_USERNAME=$UNOPIM_DATABASE_USER
+DB_PASSWORD=$UNOPIM_DATABASE_USER_PASSWORD
+APP_NAME=UnoPim
+APP_ENV=production
+APP_KEY=$UNOPIM_APP_KEY
+APP_DEBUG=true
+INSTALLER_ADMIN_EMAIL=$UNOPIM_ADMIN_EMAIL_ADDRESS
+INSTALLER_ADMIN_PASSWORD=$UNOPIM_ADMIN_PASSWORD
+APP_URL=https://$SUB_UNOPIM_APP.$HOMESERVER_DOMAIN
+TRUSTED_PROXIES=$DOCKER_NETWORK_RESERVED_RANGE
+APP_ADMIN_URL=admin
+APP_TIMEZONE=$TZ
+APP_LOCALE=en_US
+APP_CURRENCY=USD
+APP_CHANNEL=default
+CACHE_STORE=redis
+REDIS_HOST=unopim-redis
+REDIS_PASSWORD=$UNOPIM_REDIS_PASSWORD
+REDIS_PORT=6379
+QUEUE_CONNECTION=redis
+MAIL_MAILER=smtp
+MAIL_HOST=$SMTP_HOSTNAME
+MAIL_PORT=$SMTP_HOSTPORT
+MAIL_USERNAME=
+MAIL_PASSWORD=
+MAIL_ENCRYPTION=starttls
+MAIL_FROM_ADDRESS=$EMAIL_ADMIN_EMAIL_ADDRESS
+MAIL_FROM_NAME=UnoPim $(getAdminEmailName)
+MAGIC_AI_ALLOWED_HOSTS=litellm-proxy
+ELASTICSEARCH_ENABLED=false
+ELASTICSEARCH_CONNECTION=default
+ELASTICSEARCH_HOST=unopim-elasticsearch:9200
+ELASTICSEARCH_USER=$UNOPIM_ES_USER
+ELASTICSEARCH_PASS=$UNOPIM_ES_PASS
+ELASTICSEARCH_INDEX_PREFIX=unopim
+ELASTIC_PASSWORD=$UNOPIM_ES_PASS
+UNOPIM_BASE_URL=http://unopim-app:80
+MCP_SERVER_PORT=80
+ALLOW_ALL_AGGREGATE=false
+IS_STATEFUL=false
+UNOPIM_PUBLIC_URL=https://$SUB_UNOPIM_APP.$HOMESERVER_DOMAIN
+EOFMT
+  cat <<EOFCF > $HSHQ_STACKS_DIR/unopim/config/SafeWebhookUrl.php
+<?php
+
+namespace Webkul\Webhook\Validators;
+
+use InvalidArgumentException;
+use Symfony\Component\HttpFoundation\IpUtils;
+
+/**
+ * Validate that a webhook URL is safe to call from the server side.
+ *
+ * Rejects URLs that resolve (A + AAAA) to loopback / private / link-local /
+ * multicast / reserved address space — including the cloud metadata
+ * 169.254.169.254 covered by FILTER_FLAG_NO_RES_RANGE.
+ *
+ * Applied at every Http::post() sink that takes user-supplied URLs:
+ *  - WebhookSettingsController::store + testWebhookUrl
+ *  - WebhookService::sendDataToWebhook / sendCreatedToWebhook / sendBatch
+ *
+ * DNS-rebinding (TOCTOU) defense: callers send with pinnedHttpOptions(\$url)
+ * and refuse when it returns null, so the connection is pinned to the
+ * validated IP and cannot re-resolve to an internal address between check
+ * and use. HTTP redirects are also disabled.
+ *
+ * Test-env opt-in: setting WEBHOOK_ALLOW_LOOPBACK=true (default false) lets
+ * the loopback range pass so Playwright E2E can spin up a localhost catcher
+ * to verify end-to-end webhook delivery. Private / link-local / multicast /
+ * reserved are still blocked even with the flag on.
+ *
+ * Magic AI opt-in: setting MAGIC_AI_ALLOWED_HOSTS to a comma-separated list
+ * of hostnames (for example \`litellm-proxy\`) allows those exact hosts to
+ * resolve to private/internal addresses for self-hosted AI endpoints. The
+ * resolved address is still pinned by pinnedHttpOptions() and redirects stay
+ * disabled; all other hosts keep the public-address-only rule.
+ */
+class SafeWebhookUrl
+{
+    /**
+     * @return array{valid: bool, reason: string, ip?: string}
+     */
+    public static function validate(?string \$url): array
+    {
+        if (\$url === null || \$url === '') {
+            return ['valid' => false, 'reason' => 'empty_url'];
+        }
+
+        \$parts = parse_url(\$url);
+
+        if (\$parts === false) {
+            return ['valid' => false, 'reason' => 'invalid_url'];
+        }
+
+        if (empty(\$parts['scheme']) || ! in_array(strtolower(\$parts['scheme']), ['http', 'https'], true)) {
+            return ['valid' => false, 'reason' => 'invalid_scheme'];
+        }
+
+        if (empty(\$parts['host'])) {
+            return ['valid' => false, 'reason' => 'invalid_url'];
+        }
+
+        \$host = \$parts['host'];
+
+        if (str_starts_with(\$host, '[') && str_ends_with(\$host, ']')) {
+            \$host = substr(\$host, 1, -1);
+        }
+
+        if (filter_var(\$host, FILTER_VALIDATE_IP)) {
+            \$ips = [\$host];
+        } else {
+            \$ips = self::resolveHost(\$host);
+
+            if (\$ips === []) {
+                return ['valid' => false, 'reason' => 'dns_lookup_failed'];
+            }
+        }
+
+        \$allowlistedHost = self::isAllowlistedHost(\$host);
+
+        foreach (\$ips as \$ip) {
+            if (! \$allowlistedHost && ! self::isAllowedIp(\$ip)) {
+                return ['valid' => false, 'reason' => 'restricted_ip', 'ip' => \$ip];
+            }
+        }
+
+        return ['valid' => true, 'reason' => '', 'ip' => \$ips[0]];
+    }
+
+    /**
+     * Build the Http::withOptions() payload used at every dispatch sink.
+     *
+     * Returns an array always carrying \`allow_redirects: false\` and, when the
+     * URL resolves to a validated public IP, a CURLOPT_RESOLVE entry pinning
+     * \`host:port\` to that IP. Pinning closes the DNS-rebinding TOCTOU window:
+     * the connection bypasses the resolver and goes straight to the IP that
+     * was already checked against the reserved-range allowlist. SNI / Host
+     * header still carry the original hostname, so TLS certificate validation
+     * is unaffected.
+     *
+     * Fails closed: a URL that cannot be validated and pinned at this point,
+     * even one that passed an earlier validate(), throws instead of returning
+     * options that would let the connection re-resolve the host.
+     *
+     * @return array{allow_redirects: false, curl: array<int, list<string>>}
+     *
+     * @throws InvalidArgumentException
+     */
+    public static function httpOptions(string \$url): array
+    {
+        return self::pinnedHttpOptions(\$url)
+            ?? throw new InvalidArgumentException(trans('webhook::app.webhooks.validation.unsafe-url'));
+    }
+
+    /**
+     * The redirect-blocking options plus the CURLOPT_RESOLVE pin for a URL
+     * that validates as public, or null when it cannot be validated and pinned,
+     * so a caller that must fail closed can refuse the request outright.
+     *
+     * @return array{allow_redirects: false, curl: array<int, list<string>>}|null
+     */
+    public static function pinnedHttpOptions(string \$url): ?array
+    {
+        \$check = self::validate(\$url);
+
+        if (! (\$check['valid'] ?? false) || empty(\$check['ip'])) {
+            return null;
+        }
+
+        \$parts = parse_url(\$url);
+        \$host = \$parts['host'] ?? '';
+
+        if (str_starts_with(\$host, '[') && str_ends_with(\$host, ']')) {
+            \$host = substr(\$host, 1, -1);
+        }
+
+        \$port = \$parts['port'] ?? (strtolower(\$parts['scheme'] ?? '') === 'https' ? 443 : 80);
+
+        \$ip = \$check['ip'];
+
+        if (filter_var(\$ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
+            \$ip = "[{\$ip}]";
+        }
+
+        return [
+            'allow_redirects' => false,
+            'curl'            => [
+                CURLOPT_RESOLVE => ["{\$host}:{\$port}:{\$ip}"],
+            ],
+        ];
+    }
+
+    /**
+     * Resolve hostname to all A + AAAA records.
+     *
+     * @return array<int, string>
+     */
+    protected static function resolveHost(string \$host): array
+    {
+        \$ipv4 = @gethostbynamel(\$host) ?: [];
+
+        \$ipv6 = [];
+        \$aaaa = @dns_get_record(\$host, DNS_AAAA) ?: [];
+
+        foreach (\$aaaa as \$record) {
+            if (! empty(\$record['ipv6'])) {
+                \$ipv6[] = \$record['ipv6'];
+            }
+        }
+
+        return array_values(array_unique(array_merge(\$ipv4, \$ipv6)));
+    }
+
+    /**
+     * Whether the host is explicitly allowed to resolve to a private/internal
+     * address through MAGIC_AI_ALLOWED_HOSTS (comma-separated hostnames).
+     */
+    protected static function isAllowlistedHost(string \$host): bool
+    {
+        \$allowed = getenv('MAGIC_AI_ALLOWED_HOSTS');
+
+        if (\$allowed === false || trim((string) \$allowed) === '') {
+            \$allowed = \$_ENV['MAGIC_AI_ALLOWED_HOSTS'] ?? \$_SERVER['MAGIC_AI_ALLOWED_HOSTS'] ?? '';
+        }
+
+        if (! is_string(\$allowed) || trim(\$allowed) === '') {
+            return false;
+        }
+
+        \$host = strtolower(rtrim(trim(\$host, '[]'), '.'));
+
+        foreach (explode(',', \$allowed) as \$entry) {
+            \$entry = trim(\$entry);
+
+            if (\$entry === '') {
+                continue;
+            }
+
+            if (str_contains(\$entry, '://')) {
+                \$entry = (string) (parse_url(\$entry, PHP_URL_HOST) ?? \$entry);
+            } elseif (substr_count(\$entry, ':') === 1) {
+                \$entry = explode(':', \$entry, 2)[0];
+            }
+
+            \$entry = strtolower(rtrim(trim(\$entry, '[]'), '.'));
+
+            if (\$entry !== '' && \$entry === \$host) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Accept only public unicast IPs.
+     *
+     * filter_var with FILTER_FLAG_NO_PRIV_RANGE blocks RFC1918 (10/8,
+     * 172.16/12, 192.168/16) and IPv6 unique-local (fc00::/7).
+     * FILTER_FLAG_NO_RES_RANGE blocks 0.0.0.0/8, 127.0.0.0/8 (loopback),
+     * 169.254.0.0/16 (link-local incl. 169.254.169.254 cloud-metadata),
+     * 192.0.0.0/24, 192.0.2.0/24, 198.18.0.0/15, 198.51.100.0/24,
+     * 203.0.113.0/24, 240.0.0.0/4 (reserved), and IPv6 ::/128, ::1/128,
+     * ::ffff:0:0/96, fe80::/10. Multicast (IPv4 224/4, IPv6 ff00::/8) is
+     * NOT covered by the flag, so it is checked separately via inet_pton.
+     * The flags also miss shared address space (100.64/10) and the IPv6
+     * prefixes that embed an IPv4 host (::/96, 6to4, Teredo, NAT64), so
+     * Symfony's PRIVATE_SUBNETS list is checked as well.
+     */
+    protected static function isAllowedIp(string \$ip): bool
+    {
+        // Loopback opt-in for Playwright E2E delivery test (explicit
+        // allowlist, off in production by default). getenv() covers the
+        // putenv() path used by tests; config covers .env deployments.
+        \$loopbackAllowed = filter_var(
+            getenv('WEBHOOK_ALLOW_LOOPBACK') ?: config('webhook.allow_loopback', false),
+            FILTER_VALIDATE_BOOLEAN
+        );
+
+        \$bin = @inet_pton(\$ip);
+
+        if (\$bin === false) {
+            return false;
+        }
+
+        // IPv4 multicast 224.0.0.0/4 — first nibble 0xe (0xe0..0xef).
+        if (strlen(\$bin) === 4 && (ord(\$bin[0]) & 0xF0) === 0xE0) {
+            return false;
+        }
+
+        // IPv6 multicast ff00::/8 — first byte 0xff.
+        if (strlen(\$bin) === 16 && ord(\$bin[0]) === 0xFF) {
+            return false;
+        }
+
+        \$flags = FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE;
+
+        if (\$loopbackAllowed) {
+            // Re-allow ONLY the loopback ranges (127/8, ::1) while keeping
+            // every other reserved/private/link-local/multicast block intact.
+            if (strlen(\$bin) === 4 && ord(\$bin[0]) === 127) {
+                return true;
+            }
+            if (strlen(\$bin) === 16 && \$ip === '::1') {
+                return true;
+            }
+        }
+
+        if (IpUtils::checkIp(\$ip, IpUtils::PRIVATE_SUBNETS)) {
+            return false;
+        }
+
+        return (bool) filter_var(\$ip, FILTER_VALIDATE_IP, \$flags);
+    }
+}
+EOFCF
+}
+
+function configureAIUnoPim()
+{
+  local base_url="http://litellm-proxy:4000/v1"
+  local api_key="$LITELLM_AUTH_KEY"
+  local model="LongContext"
+  docker exec -u www-data -i -e UNOPIM_AI_BASE_URL="$base_url" -e UNOPIM_AI_API_KEY="$api_key" -e UNOPIM_AI_MODEL="$model" unopim-app php -d display_errors=stderr <<'PHP'
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Webkul\Core\Models\CoreConfig;
+use Webkul\MagicAI\Models\MagicAIPlatform;
+use Webkul\MagicAI\Validator\PlatformValidator;
+
+$root = '/var/www/html';
+
+require $root.'/vendor/autoload.php';
+
+$app = require $root.'/bootstrap/app.php';
+$app->make(Kernel::class)->bootstrap();
+
+try {
+    $baseUrl = trim((string) getenv('UNOPIM_AI_BASE_URL'));
+    $apiKey = trim((string) getenv('UNOPIM_AI_API_KEY'));
+    $model = trim((string) getenv('UNOPIM_AI_MODEL'));
+
+    if ($baseUrl === '' || $apiKey === '' || $model === '') {
+        throw new RuntimeException('base_url, api_key and model are required');
+    }
+
+    $baseUrl = rtrim($baseUrl, '/');
+    $label = 'LIteLLM';
+
+    $payload = [
+        'label'      => $label,
+        'provider'   => 'custom',
+        'api_url'    => $baseUrl,
+        'api_key'    => $apiKey,
+        'models'     => $model,
+        'extras'     => null,
+        'is_default' => true,
+        'status'     => true,
+    ];
+
+    try {
+        $payload = app(PlatformValidator::class)->validate($payload);
+    } catch (ValidationException $e) {
+        $messages = collect($e->errors())->flatten()->implode('; ');
+
+        throw new RuntimeException($messages !== '' ? $messages : $e->getMessage());
+    }
+
+    $platform = DB::transaction(function () use ($payload, $apiKey, $model, $label): MagicAIPlatform {
+        $platform = MagicAIPlatform::query()
+            ->where('provider', 'custom')
+            ->where('label', $label)
+            ->orderBy('id')
+            ->first();
+
+        if (! $platform) {
+            $platform = new MagicAIPlatform;
+        }
+
+        $platform->fill([
+            'label'      => $label,
+            'provider'   => 'custom',
+            'api_url'    => $payload['api_url'],
+            'api_key'    => $apiKey,
+            'models'     => $payload['models'],
+            'extras'     => null,
+            'is_default' => true,
+            'status'     => true,
+        ]);
+
+        $platform->is_managed = false;
+        $platform->save();
+
+        $settings = [
+            'general.magic_ai.settings.enabled'        => '1',
+            'general.magic_ai.settings.ai_platform'    => (string) $platform->id,
+            'general.magic_ai.settings.ai_model'       => $model,
+            'general.magic_ai.agentic_pim.enabled'     => '1',
+            'general.magic_ai.translation.enabled'     => '1',
+            'general.magic_ai.translation.ai_platform' => (string) $platform->id,
+            'general.magic_ai.translation.ai_model'    => $model,
+            'general.magic_ai.image_generation.enabled' => '0',
+        ];
+
+        foreach ($settings as $code => $value) {
+            $rows = CoreConfig::query()->where('code', $code)->get();
+
+            if ($rows->isEmpty()) {
+                CoreConfig::query()->create([
+                    'code'         => $code,
+                    'value'        => $value,
+                    'channel_code' => null,
+                    'locale_code'  => null,
+                ]);
+
+                continue;
+            }
+
+            foreach ($rows as $row) {
+                $row->value = $value;
+                $row->channel_code = null;
+                $row->locale_code = null;
+                $row->save();
+            }
+        }
+
+        return $platform->fresh();
+    });
+
+    echo "Configured AI platform #{$platform->id} ({$platform->label}) at {$platform->api_url} with model {$platform->models}".PHP_EOL;
+    echo 'Text Generation: enabled'.PHP_EOL;
+    echo 'AI Agent Chat: enabled'.PHP_EOL;
+    echo 'Translation: enabled'.PHP_EOL;
+    echo 'Image Generation: disabled'.PHP_EOL;
+} catch (Throwable $e) {
+    fwrite(STDERR, 'Error: '.$e->getMessage().PHP_EOL);
+    exit(1);
+}
+PHP
+}
+
+function generateAPITokenUnoPim()
+{
+  local username="${1:-}"
+  local token_name="MCP"
+  docker exec -u www-data -i -e UNOPIM_USERNAME="$username" -e UNOPIM_TOKEN_NAME="$token_name" unopim-app php -d display_errors=stderr <<'PHP'
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Contracts\Console\Kernel;
+use Laravel\Passport\ClientRepository;
+use Laravel\Passport\Passport;
+use Webkul\AdminApi\Models\Apikey;
+use Webkul\User\Models\Admin;
+
+$root = '/var/www/html';
+
+require $root.'/vendor/autoload.php';
+
+$app = require $root.'/bootstrap/app.php';
+$app->make(Kernel::class)->bootstrap();
+
+try {
+    $username = trim((string) getenv('UNOPIM_USERNAME'));
+    $tokenName = trim((string) getenv('UNOPIM_TOKEN_NAME'));
+
+    if ($username === '') {
+        throw new RuntimeException('username is required');
+    }
+
+    if ($tokenName === '') {
+        $tokenName = 'unopim-cli-token';
+    }
+
+    $admin = Admin::query()->where('email', $username)->first();
+
+    if (! $admin) {
+        throw new RuntimeException("user not found: {$username}");
+    }
+
+    if (! $admin->status) {
+        throw new RuntimeException("user is inactive: {$username}");
+    }
+
+    $apiKey = Apikey::query()
+        ->where('admin_id', $admin->getKey())
+        ->where('revoked', false)
+        ->first();
+
+    if (! $apiKey) {
+        Apikey::query()->create([
+            'name'            => $tokenName,
+            'admin_id'        => $admin->getKey(),
+            'permission_type' => 'all',
+            'permissions'     => [],
+            'revoked'         => false,
+        ]);
+    }
+
+    $clients = $app->make(ClientRepository::class);
+
+    try {
+        $clients->personalAccessClient('admins');
+    } catch (RuntimeException $e) {
+        $clients->createPersonalAccessGrantClient('UnoPim CLI tokens', 'admins');
+    }
+
+    Passport::personalAccessTokensExpireIn(new DateInterval('P100Y'));
+
+    $result = $admin->createToken($tokenName, []);
+
+    echo $result->accessToken.PHP_EOL;
+} catch (Throwable $e) {
+    fwrite(STDERR, 'Error: '.$e->getMessage().PHP_EOL);
+    exit(1);
+}
+PHP
+}
+
+function performUpdateUnoPim()
+{
+  perform_stack_name=unopim
+  prepPerformUpdate
+  if [ $? -ne 0 ]; then return 1; fi
+  # The current version is included as a placeholder for when the next version arrives.
+  case "$perform_stack_ver" in
+    1)
+      newVer=v1
+      curImageList=mirror.gcr.io/postgres:17.6,mirror.gcr.io/webkul/unopim:3.1.4,mirror.gcr.io/elasticsearch:8.19.26,ghcr.io/homeserverhq/unopim-mcp:v1.0,mirror.gcr.io/valkey/valkey:alpine3.23
+      image_update_map[0]="mirror.gcr.io/postgres:17.6,mirror.gcr.io/postgres:17.6"
+      image_update_map[1]="mirror.gcr.io/webkul/unopim:3.1.4,mirror.gcr.io/webkul/unopim:3.1.4"
+      image_update_map[2]="mirror.gcr.io/elasticsearch:8.19.26,mirror.gcr.io/elasticsearch:8.19.26"
+      image_update_map[3]="ghcr.io/homeserverhq/unopim-mcp:v1.0,ghcr.io/homeserverhq/unopim-mcp:v1.0"
+      image_update_map[4]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
+    ;;
+    *)
+      is_upgrade_error=true
+      perform_update_report="ERROR ($perform_stack_name): Unknown version (v$perform_stack_ver)"
+      return
+    ;;
+  esac
+  upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
+  perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
 #ADD_NEW_SERVICE_FUNCTIONS_HERE
 
 # ExampleService
@@ -139448,7 +140416,7 @@ EOFMT
 TZ=\${PORTAINER_TZ}
 LOGIN=$DBGATE_ADMIN_USERNAME
 PASSWORD=$DBGATE_ADMIN_PASSWORD
-CONNECTIONS=ActivePieces,Adminer,Automatisch,Budibase,Calcom,Discourse,Dolibarr,EasyAppointments,EspoCRM,Firefly,FrappeHR,FreshRSS,Ghost,Gitea,Gitlab,Guacamole,HomeAssistant,Huginn,Immich,Invidious,InvoiceNinja,InvoiceShelf,Kanboard,Keila,KillBill,KillBillAPI,Langfuse,Linkwarden,Mastodon,Matomo,Matrix,Mealie,MeshCentral,Metabase,MindsDB,MintHCM,n8n,Nextcloud,Odoo,Ombi,OpenProject,Paperless,Pastefy,PeerTube,Penpot,PhotoPrism,Piped,Pixelfed,Rallly,Revolt,Shlink,SpeedtestTrackerLocal,SpeedtestTrackerVPN,StandardNotes,Twenty,Vaultwarden,Wallabag,Wekan,Wikijs,WordPress,Yamtrack,Zammad,Zulip,Taiga,OpenSign,DocuSeal,ControlR,Akaunting,Axelor,Langflow,Firecrawl,LibreChat,OpenWebUI,Khoj,LobeChat,RAGFlow,Dify,MindsDB,WaterCrawl,Flowise,NocoDB,Ente,Morphic,DocsGPT,Memos,Speakr,Monica,AFFiNE,Joplin,Superset,LiteLLM,Langfuse,Skyvern,Wger,WorkoutCool,SuiteCRM,HedgeDoc,BasicMemory,Cognee,LightRAG,mdCollab,SecretSanta,CalDiy,Kimai,Chatwoot,Umami,DeerFlow
+CONNECTIONS=ActivePieces,Adminer,Automatisch,Budibase,Calcom,Discourse,Dolibarr,EasyAppointments,EspoCRM,Firefly,FrappeHR,FreshRSS,Ghost,Gitea,Gitlab,Guacamole,HomeAssistant,Huginn,Immich,Invidious,InvoiceNinja,InvoiceShelf,Kanboard,Keila,KillBill,KillBillAPI,Langfuse,Linkwarden,Mastodon,Matomo,Matrix,Mealie,MeshCentral,Metabase,MindsDB,MintHCM,n8n,Nextcloud,Odoo,Ombi,OpenProject,Paperless,Pastefy,PeerTube,Penpot,PhotoPrism,Piped,Pixelfed,Rallly,Revolt,Shlink,SpeedtestTrackerLocal,SpeedtestTrackerVPN,StandardNotes,Twenty,Vaultwarden,Wallabag,Wekan,Wikijs,WordPress,Yamtrack,Zammad,Zulip,Taiga,OpenSign,DocuSeal,ControlR,Akaunting,Axelor,Langflow,Firecrawl,LibreChat,OpenWebUI,Khoj,LobeChat,RAGFlow,Dify,MindsDB,WaterCrawl,Flowise,NocoDB,Ente,Morphic,DocsGPT,Memos,Speakr,Monica,AFFiNE,Joplin,Superset,LiteLLM,Langfuse,Skyvern,Wger,WorkoutCool,SuiteCRM,HedgeDoc,BasicMemory,Cognee,LightRAG,mdCollab,SecretSanta,CalDiy,Kimai,Chatwoot,Umami,DeerFlow,UnoPim
 LABEL_ActivePieces=ActivePieces
 ENGINE_ActivePieces=postgres@dbgate-plugin-postgres
 SERVER_ActivePieces=activepieces-db
@@ -140184,6 +141152,13 @@ DATABASE_DeerFlow=DEERFLOW_DATABASE_NAME
 USER_DeerFlow=DEERFLOW_DATABASE_USER
 PASSWORD_DeerFlow=DEERFLOW_DATABASE_USER_PASSWORD
 PORT_DeerFlow=5432
+LABEL_UnoPim=UnoPim
+ENGINE_UnoPim=postgres@dbgate-plugin-postgres
+SERVER_UnoPim=unopim-db
+DATABASE_UnoPim=UNOPIM_DATABASE_NAME
+USER_UnoPim=UNOPIM_DATABASE_USER
+PASSWORD_UnoPim=UNOPIM_DATABASE_USER_PASSWORD
+PORT_UnoPim=5432
 EOFMT
 #DBGATE_OUTPUT_CONFIG_ENV_END
 }
@@ -141148,6 +142123,14 @@ SQLPAD_CONNECTIONS__deerflow__username=$DEERFLOW_DATABASE_USER
 SQLPAD_CONNECTIONS__deerflow__password=$DEERFLOW_DATABASE_USER_PASSWORD
 SQLPAD_CONNECTIONS__deerflow__multiStatementTransactionEnabled='false'
 SQLPAD_CONNECTIONS__deerflow__idleTimeoutSeconds=900
+SQLPAD_CONNECTIONS__unopim__name=UnoPim
+SQLPAD_CONNECTIONS__unopim__driver=postgres
+SQLPAD_CONNECTIONS__unopim__host=unopim-db
+SQLPAD_CONNECTIONS__unopim__database=$UNOPIM_DATABASE_NAME
+SQLPAD_CONNECTIONS__unopim__username=$UNOPIM_DATABASE_USER
+SQLPAD_CONNECTIONS__unopim__password=$UNOPIM_DATABASE_USER_PASSWORD
+SQLPAD_CONNECTIONS__unopim__multiStatementTransactionEnabled='false'
+SQLPAD_CONNECTIONS__unopim__idleTimeoutSeconds=900
 EOFSP
 #SQLPAD_OUTPUT_CONFIG_ENV_END
 }
