@@ -30941,6 +30941,8 @@ EOFAU
   addPrimaryUserChatwoot "$addPUFirstName $addPULastName" "$addPUEmailAddress" "$addPUPassword"
   newuser_deerflow_api_key="dfp_$(openssl rand -base64 48 | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-43)"
   addPrimaryUserDeerFlow "$addPUEmailAddress" "$addPUPassword" "user" "$newuser_deerflow_api_key"
+  newuser_mautic_api_key="$(pwgen -c -n 32 1)"
+  addPrimaryUserMautic "$addPUUID" "$addPUPassword" "$addPUEmailAddress" "$addPUFirstName" "$addPULastName"  "$newuser_mautic_api_key"
   if ! [ "$addPUIsLDAPAdmin" = "true" ]; then
     newuser_ragflow_api_key=$(addPrimaryUserRAGFlow "$addPUEmailAddress" "$addPUFirstName $addPULastName" "$addPUPassword")
   fi
@@ -30997,7 +30999,8 @@ EOFIM
         --arg chatwoot_api_key "$newuser_chatwoot_api_key" \
         --arg caldiy_api_key "$newuser_caldiy_api_key" \
         --arg deerflow_api_key "$newuser_deerflow_api_key" \
-        '{immich_api_key: $immich_api_key, nextcloud_api_key: $nextcloud_api_key, paperless_api_key: $paperless_api_key, opennotebook_api_key: $opennotebook_api_key, linkwarden_api_key: $linkwarden_api_key, hedgedoc_api_key: $hedgedoc_api_key, mealie_api_key: $mealie_api_key, presenton_api_key: $presenton_api_key, twenty_api_key: $twenty_api_key, ragflow_api_key: $ragflow_api_key, biblecr_api_key: $biblecr_api_key, kimai_api_key: $kimai_api_key, chatwoot_api_key: $chatwoot_api_key, caldiy_api_key: $caldiy_api_key, deerflow_api_key: $deerflow_api_key}')
+        --arg mautic_api_key "$newuser_mautic_api_key" \
+        '{immich_api_key: $immich_api_key, nextcloud_api_key: $nextcloud_api_key, paperless_api_key: $paperless_api_key, opennotebook_api_key: $opennotebook_api_key, linkwarden_api_key: $linkwarden_api_key, hedgedoc_api_key: $hedgedoc_api_key, mealie_api_key: $mealie_api_key, presenton_api_key: $presenton_api_key, twenty_api_key: $twenty_api_key, ragflow_api_key: $ragflow_api_key, biblecr_api_key: $biblecr_api_key, kimai_api_key: $kimai_api_key, chatwoot_api_key: $chatwoot_api_key, caldiy_api_key: $caldiy_api_key, deerflow_api_key: $deerflow_api_key, mautic_api_key: $mautic_api_key}')
     curl -s -X POST "https://$SUB_OPENWEBUI_APP.$HOMESERVER_DOMAIN/api/v1/tools/id/mcpkeyvault_tool/valves/user/update" -H "Authorization: Bearer $OPENWEBUI_PU_API_KEY" -H "Content-Type: application/json" -d "$jsonbody" > /dev/null 2>&1
     docker exec openwebui-db bash -lc "PGPASSWORD=\"\$POSTGRES_PASSWORD\" psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -v ON_ERROR_STOP=1 -c \"INSERT INTO access_grant (id, resource_type, resource_id, principal_type, principal_id, permission, created_at) VALUES (gen_random_uuid()::text, 'knowledge', '$AUTOKB_PKB_REMOTE_TARGET_ID', 'user', '$OPENWEBUI_PU_UUID', 'read', EXTRACT(EPOCH FROM NOW())::bigint);\""
   fi
@@ -32478,6 +32481,230 @@ PY
   return "$exit_code"
 }
 
+function addPrimaryUserMautic()
+{
+  set +e
+  docker ps | grep -q mautic-app > /dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    return
+  fi
+  local username="${1:-}"
+  local password="${2:-}"
+  local email="${3:-}"
+  local first_name="${4:-}"
+  local last_name="${5:-}"
+  local api_key="${6:-}"
+  local power_user_role_id="2"
+  if [ -z "$username" ] || [ -z "$password" ] || [ -z "$email" ] || [ -z "$first_name" ] || [ -z "$last_name" ] || [ -z "$api_key" ]; then
+    echo "Usage: create_mautic_regular_user <username> <password> <email> <first_name> <last_name> <api_key>" >&2
+    return 1
+  fi
+  docker exec -i -u www-data \
+    -e "ONBOARD_USER_USERNAME=$username" \
+    -e "ONBOARD_USER_PASSWORD=$password" \
+    -e "ONBOARD_USER_EMAIL=$email" \
+    -e "ONBOARD_USER_FIRST_NAME=$first_name" \
+    -e "ONBOARD_USER_LAST_NAME=$last_name" \
+    -e "ONBOARD_USER_API_KEY=$api_key" \
+    -e "ONBOARD_POWER_USER_ROLE_ID=$power_user_role_id" \
+    mautic-app php <<'PHP' || return 1
+<?php
+$configFile = '/var/www/html/config/local.php';
+$parameters = [];
+if (file_exists($configFile)) {
+    include $configFile;
+}
+if (!is_array($parameters)) {
+    $parameters = [];
+}
+
+$dbHost = getenv('MAUTIC_DB_HOST') ?: 'mautic-db';
+$dbPort = getenv('MAUTIC_DB_PORT') ?: '3306';
+$dbName = getenv('MAUTIC_DB_DATABASE') ?: (getenv('MYSQL_DATABASE') ?: 'mautic');
+$dbUser = getenv('MAUTIC_DB_USER') ?: getenv('MYSQL_USER');
+$dbPass = getenv('MAUTIC_DB_PASSWORD') ?: getenv('MYSQL_PASSWORD');
+
+$siteUrl = rtrim((string) ($parameters['site_url'] ?? (getenv('MAUTIC_SITE_URL') ?: '')), '/');
+$username = (string) getenv('ONBOARD_USER_USERNAME');
+$password = (string) getenv('ONBOARD_USER_PASSWORD');
+$email = (string) getenv('ONBOARD_USER_EMAIL');
+$firstName = (string) getenv('ONBOARD_USER_FIRST_NAME');
+$lastName = (string) getenv('ONBOARD_USER_LAST_NAME');
+$apiKey = (string) getenv('ONBOARD_USER_API_KEY');
+$powerUserRoleId = (int) getenv('ONBOARD_POWER_USER_ROLE_ID');
+
+if ($siteUrl === '' || $username === '' || $password === '' || $email === '' || $firstName === '' || $lastName === '' || $apiKey === '' || $powerUserRoleId <= 0) {
+    fwrite(STDERR, "Missing required user onboarding value\n");
+    exit(1);
+}
+
+$mappingField = trim((string) (getenv('MAUTIC_OPEN_ID_MAPPING_FIELD') ?: ($parameters['open_id_mapping_field'] ?? '')));
+if ($mappingField === 'preferred_username') {
+    $oidcSubjectId = $username;
+} elseif ($mappingField === 'email') {
+    $oidcSubjectId = $email;
+} else {
+    fwrite(STDERR, "Cannot pre-link OIDC user: set MAUTIC_OPEN_ID_MAPPING_FIELD to preferred_username or email (currently '{$mappingField}').\n");
+    exit(1);
+}
+
+function mautic_user_uuid(): string
+{
+    $bytes = random_bytes(16);
+    $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
+    $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
+
+    return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
+}
+
+require '/var/www/html/vendor/autoload.php';
+
+$pdo = new PDO(
+    sprintf('mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4', $dbHost, $dbPort, $dbName),
+    $dbUser,
+    $dbPass,
+    [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    ]
+);
+
+$pdo->beginTransaction();
+
+try {
+    $stmt = $pdo->prepare('SELECT id FROM roles WHERE id = ? AND is_admin = 0 AND is_published = 1 LIMIT 1');
+    $stmt->execute([$powerUserRoleId]);
+    if (!$stmt->fetchColumn()) {
+        throw new RuntimeException("Power user role ID {$powerUserRoleId} was not found; run onboarding first.");
+    }
+
+    $hasher = new \Symfony\Component\PasswordHasher\Hasher\NativePasswordHasher();
+    $passwordHash = $hasher->hash($password);
+
+    $stmt = $pdo->prepare('SELECT id, preferences FROM users WHERE username = ? LIMIT 1');
+    $stmt->execute([$username]);
+    $existingUser = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$existingUser) {
+        $stmt = $pdo->prepare('SELECT id, preferences FROM users WHERE email = ? LIMIT 1');
+        $stmt->execute([$email]);
+        $existingUser = $stmt->fetch(PDO::FETCH_ASSOC);
+    }
+
+    $userId = $existingUser['id'] ?? null;
+    $preferences = [];
+    if (!empty($existingUser['preferences'])) {
+        $decodedPreferences = @unserialize((string) $existingUser['preferences']);
+        if (is_array($decodedPreferences)) {
+            $preferences = $decodedPreferences;
+        }
+    }
+    $preferences['theme'] = 'dark';
+
+    if ($userId) {
+        $stmt = $pdo->prepare(
+            'UPDATE users
+             SET username = ?, password = ?, first_name = ?, last_name = ?, email = ?, role_id = ?, is_published = 1, preferences = ?, date_modified = NOW()
+             WHERE id = ?'
+        );
+        $stmt->execute([
+            $username,
+            $passwordHash,
+            $firstName,
+            $lastName,
+            $email,
+            $powerUserRoleId,
+            serialize($preferences),
+            $userId,
+        ]);
+    } else {
+        $stmt = $pdo->prepare(
+            'INSERT INTO users
+                (role_id, is_published, date_added, date_modified, username, password, first_name, last_name, email, preferences)
+             VALUES (?, 1, NOW(), NOW(), ?, ?, ?, ?, ?, ?)'
+        );
+        $stmt->execute([
+            $powerUserRoleId,
+            $username,
+            $passwordHash,
+            $firstName,
+            $lastName,
+            $email,
+            serialize($preferences),
+        ]);
+        $userId = (int) $pdo->lastInsertId();
+    }
+
+    $stmt = $pdo->prepare('SELECT user_id FROM open_id_identifiers WHERE subject_id = ? LIMIT 1');
+    $stmt->execute([$oidcSubjectId]);
+    $linkedUserId = $stmt->fetchColumn();
+    if ($linkedUserId && (int) $linkedUserId !== (int) $userId) {
+        throw new RuntimeException("OIDC subject '{$oidcSubjectId}' is already linked to another user.");
+    }
+
+    $stmt = $pdo->prepare('DELETE FROM open_id_identifiers WHERE user_id = ? OR subject_id = ?');
+    $stmt->execute([$userId, $oidcSubjectId]);
+
+    $stmt = $pdo->prepare('INSERT INTO open_id_identifiers (user_id, subject_id) VALUES (?, ?)');
+    $stmt->execute([$userId, $oidcSubjectId]);
+
+    $apiClientName = 'Mautic API - ' . $username;
+    $stmt = $pdo->prepare('SELECT id FROM oauth2_clients WHERE name = ? ORDER BY id ASC LIMIT 1');
+    $stmt->execute([$apiClientName]);
+    $clientId = $stmt->fetchColumn();
+
+    $redirectUris = serialize([$siteUrl]);
+    $grantTypes = serialize(['authorization_code', 'refresh_token', 'client_credentials']);
+
+    if ($clientId) {
+        $stmt = $pdo->prepare(
+            'UPDATE oauth2_clients
+             SET role_id = ?, redirect_uris = ?, allowed_grant_types = ?
+             WHERE id = ?'
+        );
+        $stmt->execute([$powerUserRoleId, $redirectUris, $grantTypes, $clientId]);
+    } else {
+        $stmt = $pdo->prepare(
+            'INSERT INTO oauth2_clients
+                (role_id, name, random_id, secret, redirect_uris, allowed_grant_types)
+             VALUES (?, ?, ?, ?, ?, ?)'
+        );
+        $stmt->execute([
+            $powerUserRoleId,
+            $apiClientName,
+            bin2hex(random_bytes(20)),
+            bin2hex(random_bytes(20)),
+            $redirectUris,
+            $grantTypes,
+        ]);
+        $clientId = (int) $pdo->lastInsertId();
+    }
+
+    $stmt = $pdo->prepare('INSERT IGNORE INTO oauth2_user_client_xref (client_id, user_id) VALUES (?, ?)');
+    $stmt->execute([$clientId, $userId]);
+
+    $stmt = $pdo->prepare('DELETE FROM oauth2_accesstokens WHERE token = ?');
+    $stmt->execute([$apiKey]);
+
+    $stmt = $pdo->prepare(
+        'INSERT INTO oauth2_accesstokens (client_id, user_id, token, expires_at, scope)
+         VALUES (?, ?, ?, NULL, NULL)'
+    );
+    $stmt->execute([$clientId, $userId, $apiKey]);
+
+    $pdo->commit();
+} catch (Throwable $e) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    fwrite(STDERR, 'Regular user setup failed: ' . $e->getMessage() . "\n");
+    exit(1);
+}
+
+echo "Mautic regular user '$username' created with preset API token, dark mode, and OIDC subject '$oidcSubjectId'.\n";
+PHP
+}
+
 function addPrimaryGroupMCPServerOpenWebUI()
 {
   mcp_svc_name="$1"
@@ -32730,7 +32957,7 @@ function loadPinnedDockerImages()
   IMG_FRAPPE_BENCH=mirror.gcr.io/frappe/bench:v5.25.9
 
   # Stack specific images
-  IMG_ACTIVEPIECES_APP=ghcr.io/activepieces/activepieces:0.90.4
+  IMG_ACTIVEPIECES_APP=ghcr.io/activepieces/activepieces:0.95.0
   IMG_ADGUARD=mirror.gcr.io/adguard/adguardhome:v0.107.78
   IMG_ADMINER=mirror.gcr.io/adminer:5.4.1
   IMG_AISTACK_MINDSDB_APP=mirror.gcr.io/mindsdb/mindsdb:v25.7.4.0
@@ -33119,6 +33346,9 @@ function loadPinnedDockerImages()
   IMG_DEERFLOW_MCP=ghcr.io/homeserverhq/deerflow-mcp:v1.0
   IMG_UNOPIM_APP=mirror.gcr.io/webkul/unopim:3.1.4
   IMG_UNOPIM_MCP=ghcr.io/homeserverhq/unopim-mcp:v1.0
+  IMG_MAUTIC_APP=mautic/mautic:7.3.0-apache
+  IMG_MAUTIC_MCP=ghcr.io/homeserverhq/mautic-mcp:v1.0
+  IMG_OPENHANDS_APP=ghcr.io/openhands/agent-canvas:1.57.0
 #ADD_NEW_IMAGES_HERE
 }
 
@@ -33327,7 +33557,7 @@ function getScriptStackVersion()
     automatisch)
       echo "v1" ;;
     activepieces)
-      echo "v3" ;;
+      echo "v4" ;;
     dbgate)
       echo "v2" ;;
     sqlpad)
@@ -33513,6 +33743,10 @@ function getScriptStackVersion()
     deerflow)
       echo "v1" ;;
     unopim)
+      echo "v1" ;;
+    mautic)
+      echo "v1" ;;
+    openhands)
       echo "v1" ;;
 #ADD_NEW_SCRIPT_STACK_VERSION_HERE
   esac
@@ -33889,6 +34123,9 @@ function pullDockerImages()
   buildOrPullImage $IMG_DEERFLOW_MCP
   buildOrPullImage $IMG_UNOPIM_APP
   buildOrPullImage $IMG_UNOPIM_MCP
+  buildOrPullImage $IMG_MAUTIC_APP
+  buildOrPullImage $IMG_MAUTIC_MCP
+  buildOrPullImage $IMG_OPENHANDS_APP
 #ADD_NEW_PULL_DOCKER_IMAGES_HERE
 }
 
@@ -36274,6 +36511,30 @@ UNOPIM_ES_USER=
 UNOPIM_ES_PASS=
 UNOPIM_ADMIN_API_KEY=
 # UnoPim (Service Details) END
+
+# Mautic (Service Details) BEGIN
+MAUTIC_INIT_ENV=true
+MAUTIC_ADMIN_USERNAME=
+MAUTIC_ADMIN_EMAIL_ADDRESS=
+MAUTIC_ADMIN_PASSWORD=
+MAUTIC_ADMIN_API_KEY=
+MAUTIC_DATABASE_NAME=
+MAUTIC_DATABASE_ROOT_PASSWORD=
+MAUTIC_DATABASE_USER=
+MAUTIC_DATABASE_USER_PASSWORD=
+MAUTIC_DATABASE_READONLYUSER=
+MAUTIC_DATABASE_READONLYUSER_PASSWORD=
+MAUTIC_REDIS_PASSWORD=
+MAUTIC_SECRET_KEY=
+MAUTIC_OIDC_CLIENT_ID=
+MAUTIC_OIDC_CLIENT_SECRET=
+# Mautic (Service Details) END
+
+# OpenHands (Service Details) BEGIN
+OPENHANDS_INIT_ENV=true
+OPENHANDS_API_KEY=
+OPENHANDS_SECRET_KEY=
+# OpenHands (Service Details) END
 
 # Service Details END
 EOFCF
@@ -41830,6 +42091,70 @@ function initServicesCredentials()
     UNOPIM_ES_PASS=$(pwgen -c -n 32 1)
     updateConfigVar UNOPIM_ES_PASS $UNOPIM_ES_PASS
   fi
+  if [ -z "$MAUTIC_ADMIN_USERNAME" ]; then
+    MAUTIC_ADMIN_USERNAME=$ADMIN_USERNAME_BASE"_mautic"
+    updateConfigVar MAUTIC_ADMIN_USERNAME $MAUTIC_ADMIN_USERNAME
+  fi
+  if [ -z "$MAUTIC_ADMIN_EMAIL_ADDRESS" ]; then
+    MAUTIC_ADMIN_EMAIL_ADDRESS=$MAUTIC_ADMIN_USERNAME@$HOMESERVER_DOMAIN
+    updateConfigVar MAUTIC_ADMIN_EMAIL_ADDRESS $MAUTIC_ADMIN_EMAIL_ADDRESS
+  fi
+  if [ -z "$MAUTIC_ADMIN_PASSWORD" ]; then
+    MAUTIC_ADMIN_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar MAUTIC_ADMIN_PASSWORD $MAUTIC_ADMIN_PASSWORD
+  fi
+  if [ -z "$MAUTIC_ADMIN_API_KEY" ]; then
+    MAUTIC_ADMIN_API_KEY=$(pwgen -c -n 32 1)
+    updateConfigVar MAUTIC_ADMIN_API_KEY $MAUTIC_ADMIN_API_KEY
+  fi
+  if [ -z "$MAUTIC_DATABASE_NAME" ]; then
+    MAUTIC_DATABASE_NAME=mauticdb
+    updateConfigVar MAUTIC_DATABASE_NAME $MAUTIC_DATABASE_NAME
+  fi
+  if [ -z "$MAUTIC_DATABASE_ROOT_PASSWORD" ]; then
+    MAUTIC_DATABASE_ROOT_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar MAUTIC_DATABASE_ROOT_PASSWORD $MAUTIC_DATABASE_ROOT_PASSWORD
+  fi
+  if [ -z "$MAUTIC_DATABASE_USER" ]; then
+    MAUTIC_DATABASE_USER=mautic-user
+    updateConfigVar MAUTIC_DATABASE_USER $MAUTIC_DATABASE_USER
+  fi
+  if [ -z "$MAUTIC_DATABASE_USER_PASSWORD" ]; then
+    MAUTIC_DATABASE_USER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar MAUTIC_DATABASE_USER_PASSWORD $MAUTIC_DATABASE_USER_PASSWORD
+  fi
+  if [ -z "$MAUTIC_DATABASE_READONLYUSER" ]; then
+    MAUTIC_DATABASE_READONLYUSER=mautic-readonly
+    updateConfigVar MAUTIC_DATABASE_READONLYUSER $MAUTIC_DATABASE_READONLYUSER
+  fi
+  if [ -z "$MAUTIC_DATABASE_READONLYUSER_PASSWORD" ]; then
+    MAUTIC_DATABASE_READONLYUSER_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar MAUTIC_DATABASE_READONLYUSER_PASSWORD $MAUTIC_DATABASE_READONLYUSER_PASSWORD
+  fi
+  if [ -z "$MAUTIC_REDIS_PASSWORD" ]; then
+    MAUTIC_REDIS_PASSWORD=$(pwgen -c -n 32 1)
+    updateConfigVar MAUTIC_REDIS_PASSWORD $MAUTIC_REDIS_PASSWORD
+  fi
+  if [ -z "$MAUTIC_SECRET_KEY" ]; then
+    MAUTIC_SECRET_KEY=$(openssl rand -hex 32)
+    updateConfigVar MAUTIC_SECRET_KEY $MAUTIC_SECRET_KEY
+  fi
+  if [ -z "$MAUTIC_OIDC_CLIENT_ID" ]; then
+    MAUTIC_OIDC_CLIENT_ID=mautic
+    updateConfigVar MAUTIC_OIDC_CLIENT_ID $MAUTIC_OIDC_CLIENT_ID
+  fi
+  if [ -z "$MAUTIC_OIDC_CLIENT_SECRET" ]; then
+    MAUTIC_OIDC_CLIENT_SECRET=$(pwgen -c -n 64 1)
+    updateConfigVar MAUTIC_OIDC_CLIENT_SECRET $MAUTIC_OIDC_CLIENT_SECRET
+  fi
+  if [ -z "$OPENHANDS_API_KEY" ]; then
+    OPENHANDS_API_KEY=$(openssl rand -hex 32)
+    updateConfigVar OPENHANDS_API_KEY $OPENHANDS_API_KEY
+  fi
+  if [ -z "$OPENHANDS_SECRET_KEY" ]; then
+    OPENHANDS_SECRET_KEY=$(openssl rand -hex 32)
+    updateConfigVar OPENHANDS_SECRET_KEY $OPENHANDS_SECRET_KEY
+  fi
 #ADD_NEW_SVC_CREDENTIALS_HERE
   # RelayServer credentials
   if [ -z "$CLIENTDNS_USER1_ADMIN_USERNAME" ]; then
@@ -42306,6 +42631,8 @@ function initServiceVars()
   checkAddSvc "SVCD_UMAMI_APP=umami,umami,primary,admin,Umami,umami,hshq"
   checkAddSvc "SVCD_DEERFLOW_APP=deerflow,deerflow,primary,user,DeerFlow,deerflow,hshq"
   checkAddSvc "SVCD_UNOPIM_APP=unopim,unopim,primary,user,UnoPim,unopim,hshq"
+  checkAddSvc "SVCD_MAUTIC_APP=mautic,mautic,primary,user,Mautic,mautic,hshq"
+  checkAddSvc "SVCD_OPENHANDS_APP=openhands,openhands,primary,user,OpenHands,openhands,hshq"
 #ADD_NEW_SVC_VARS_HERE
   set -e
 }
@@ -42700,6 +43027,10 @@ function installStackByName()
       installDeerFlow $is_integrate ;;
     unopim)
       installUnoPim $is_integrate ;;
+    mautic)
+      installMautic $is_integrate ;;
+    openhands)
+      installOpenHands $is_integrate ;;
 #ADD_NEW_INSTALL_STACK_HERE
   esac
   stack_install_retval=$?
@@ -43108,6 +43439,10 @@ function performUpdateStackByName()
       performUpdateDeerFlow ;;
     unopim)
       performUpdateUnoPim ;;
+    mautic)
+      performUpdateMautic ;;
+    openhands)
+      performUpdateOpenHands ;;
 #ADD_NEW_PERFORM_UPDATE_STACK_HERE
   esac
 }
@@ -43326,6 +43661,8 @@ function getAutheliaBlock()
   retval="${retval}        - $SUB_OPENDESIGN_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_DEERFLOW_APP.$HOMESERVER_DOMAIN\n"
   retval="${retval}        - $SUB_UNOPIM_APP.$HOMESERVER_DOMAIN\n"
+  retval="${retval}        - $SUB_MAUTIC_APP.$HOMESERVER_DOMAIN\n"
+  retval="${retval}        - $SUB_OPENHANDS_APP.$HOMESERVER_DOMAIN\n"
 #ADD_NEW_AUTHELIA_PRIMARY_HERE
   retval="${retval}# Authelia ${LDAP_PRIMARY_USER_GROUP_NAME} END\n"
   retval="${retval}      policy: one_factor\n"
@@ -43593,6 +43930,8 @@ function emailVaultwardenCredentials()
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_UMAMI_APP}-Admin" https://$SUB_UMAMI_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $UMAMI_ADMIN_USERNAME $UMAMI_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_DEERFLOW_APP}-Admin" https://$SUB_DEERFLOW_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $DEERFLOW_ADMIN_EMAIL_ADDRESS $DEERFLOW_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_UNOPIM_APP}-Admin" https://$SUB_UNOPIM_APP.$HOMESERVER_DOMAIN/admin/login $HOMESERVER_ABBREV $UNOPIM_ADMIN_USERNAME $UNOPIM_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_MAUTIC_APP}-Admin" https://$SUB_MAUTIC_APP.$HOMESERVER_DOMAIN/s/login $HOMESERVER_ABBREV $MAUTIC_ADMIN_USERNAME $MAUTIC_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getSvcCredentialsVW "${FMLNAME_OPENHANDS_APP}-Key" https://$SUB_OPENHANDS_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV "" $OPENHANDS_API_KEY)"\n"
 #ADD_NEW_VW_CREDS_HERE
 
   # RelayServer
@@ -43827,6 +44166,8 @@ function emailFormattedCredentials()
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_UMAMI_APP}-Admin" https://$SUB_UMAMI_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $UMAMI_ADMIN_USERNAME $UMAMI_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_DEERFLOW_APP}-Admin" https://$SUB_DEERFLOW_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV $DEERFLOW_ADMIN_EMAIL_ADDRESS $DEERFLOW_ADMIN_PASSWORD)"\n"
   strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_UNOPIM_APP}-Admin" https://$SUB_UNOPIM_APP.$HOMESERVER_DOMAIN/admin/login $HOMESERVER_ABBREV $UNOPIM_ADMIN_USERNAME $UNOPIM_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_MAUTIC_APP}-Admin" https://$SUB_MAUTIC_APP.$HOMESERVER_DOMAIN/s/login $HOMESERVER_ABBREV $MAUTIC_ADMIN_USERNAME $MAUTIC_ADMIN_PASSWORD)"\n"
+  strOutput=${strOutput}$(getFmtCredentials "${FMLNAME_OPENHANDS_APP}-Key" https://$SUB_OPENHANDS_APP.$HOMESERVER_DOMAIN/login $HOMESERVER_ABBREV "" $OPENHANDS_API_KEY)"\n"
 #ADD_NEW_FMT_CREDS_HERE
 
   # RelayServer
@@ -44606,6 +44947,12 @@ function getHeimdallOrderFromSub()
     "$SUB_UNOPIM_APP")
       order_num=221
       ;;
+    "$SUB_MAUTIC_APP")
+      order_num=222
+      ;;
+    "$SUB_OPENHANDS_APP")
+      order_num=223
+      ;;
 #ADD_NEW_HEIMDALL_ORDER_HERE
     "$SUB_ADGUARD.$INT_DOMAIN_PREFIX")
       order_num=900
@@ -44656,18 +45003,18 @@ function initServiceDefaults()
 {
 #INIT_SERVICE_DEFAULTS_BEGIN
   HSHQ_REQUIRED_STACKS=adguard,authelia,duplicati,heimdall,mailu,openldap,portainer,syncthing,ofelia,uptimekuma
-  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
+  HSHQ_OPTIONAL_STACKS=vaultwarden,sysutils,beszel,wazuh,jitsi,collabora,nextcloud,matrix,mastodon,dozzle,searxng,jellyfin,filebrowser,photoprism,guacamole,codeserver,ghost,wikijs,wordpress,peertube,homeassistant,gitlab,shlink,firefly,excalidraw,drawio,invidious,gitea,mealie,kasm,ntfy,ittools,remotely,calibre,netdata,linkwarden,stirlingpdf,bar-assistant,freshrss,keila,wallabag,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,changedetection,huginn,coturn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,snippetbox,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,dbgate,sqlpad,taiga,opensign,docuseal,controlr,convertx,kopia,localai,langflow,anythingllm,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,opennotebook,appsmith,trilium,memos,lemonade,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,speakr,insanelyfastwhisper,ivbox,wger,workoutcool,voicebox,opencode,emailclassifierai,hermes-agent,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim,mautic,openhands
   DS_MEM_LOW=minimal
-  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
-  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
-  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
-  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
-  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
-  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
-  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
-  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
-  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
-  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim
+  DS_MEM_12=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,jitsi,jellyfin,peertube,photoprism,sysutils,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,easyappointments,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim,mautic,openhands
+  DS_MEM_16=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,excalidraw,invidious,peertube,photoprism,wazuh,gitea,mealie,kasm,bar-assistant,remotely,calibre,linkwarden,stirlingpdf,freshrss,keila,wallabag,changedetection,piped,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim,mautic,openhands
+  DS_MEM_22=gitlab,discourse,netdata,jupyter,paperless,speedtest-tracker-local,speedtest-tracker-vpn,huginn,grampsweb,drawio,firefly,shlink,homeassistant,wordpress,ghost,wikijs,guacamole,searxng,invidious,peertube,photoprism,wazuh,gitea,kasm,remotely,calibre,stirlingpdf,keila,piped,penpot,espocrm,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim,mautic,openhands
+  DS_MEM_28=gitlab,discourse,netdata,jupyter,huginn,grampsweb,drawio,invidious,photoprism,wazuh,kasm,penpot,espocrm,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim,mautic,openhands
+  DS_MEM_HIGH=discourse,netdata,photoprism,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,kanboard,wekan,revolt,frappe-hr,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim,mautic,openhands
+  BDS_MEM_12=sysutils,wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,firefly,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,linkwarden,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,penpot,espocrm,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,adminer,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,dolibarr,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim,mautic,openhands
+  BDS_MEM_16=wazuh,jitsi,matrix,mastodon,searxng,jellyfin,photoprism,guacamole,ghost,wikijs,peertube,homeassistant,gitlab,discourse,shlink,drawio,invidious,gitea,mealie,kasm,ntfy,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,huginn,filedrop,piped,grampsweb,immich,homarr,matomo,pastefy,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,meshcentral,navidrome,budibase,audiobookshelf,standardnotes,metabase,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceshelf,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim,mautic,openhands
+  BDS_MEM_22=wazuh,matrix,mastodon,searxng,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,remotely,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,homarr,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,standardnotes,wekan,revolt,minthcm,cloudbeaver,twenty,odoo,calcom,rallly,openproject,zammad,zulip,killbill,invoiceninja,n8n,automatisch,activepieces,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim,mautic,openhands
+  BDS_MEM_28=matrix,mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,drawio,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,wallabag,jupyter,speedtest-tracker-local,speedtest-tracker-vpn,filedrop,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,revolt,calcom,rallly,killbill,invoiceninja,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim,mautic,openhands
+  BDS_MEM_HIGH=mastodon,jellyfin,photoprism,peertube,homeassistant,gitlab,discourse,invidious,mealie,kasm,calibre,netdata,bar-assistant,freshrss,piped,grampsweb,immich,pixelfed,yamtrack,servarr,sabnzbd,qbittorrent,ombi,navidrome,audiobookshelf,rallly,killbill,taiga,opensign,docuseal,controlr,akaunting,axelor,convertx,kopia,localai,comfyui,langflow,anythingllm,perplexica,firecrawl,librechat,crawl4ai,ollama,openwebui,khoj,lobechat,invokeai,ragflow,tabbyml,deepwikiopen,docling,dify,mindsdb,watercrawl,flowise,nocodb,surfsense,ente,morphic,opennotebook,appsmith,trilium,docsgpt,memos,sillytavern,lemonade,speakr,insanelyfastwhisper,ivbox,monica,affine,joplin,superset,kokoro,chatterbox,litellm,langfuse,skyvern,wger,workoutcool,openrag,voicebox,opencode,openskills,emailclassifierai,hermes-agent,autokb,suitecrm,hedgedoc,presenton,basicmemory,cognee,lightrag,openserp,suricata,crowdsec,fastcrw,whiteboardrt,mdcollab,halospeak,secretsanta,caldiy,biblecr,artcraft,kimai,chatwoot,opendesign,umami,deerflow,unopim,mautic,openhands
 #INIT_SERVICE_DEFAULTS_END
   if [ "$IS_HSHQ_DEV_TEST" = "true" ]; then
     HSHQ_OPTIONAL_STACKS=${HSHQ_OPTIONAL_STACKS},surfsense,ente,comfyui,perplexica,morphic,skyvern,openrag,openskills,sillytavern,suitecrm,secretsanta
@@ -45718,7 +46065,7 @@ function getScriptImageByContainerName()
       container_image=mirror.gcr.io/redis:8.2.0-bookworm
       ;;
     "activepieces-db")
-      container_image=mirror.gcr.io/postgres:16.9-bookworm
+      container_image=mirror.gcr.io/pgvector/pgvector:pg17
       ;;
     "activepieces-app")
       container_image=$IMG_ACTIVEPIECES_APP
@@ -46632,6 +46979,21 @@ function getScriptImageByContainerName()
     "unopim-redis")
       container_image=mirror.gcr.io/valkey/valkey:alpine3.23
       ;;
+    "mautic-db")
+      container_image=mirror.gcr.io/mariadb:12.0.2-ubi10
+      ;;
+    "mautic-app")
+      container_image=$IMG_MAUTIC_APP
+      ;;
+    "mautic-redis")
+      container_image=mirror.gcr.io/valkey/valkey:alpine3.23
+      ;;
+    "mautic-mcp")
+      container_image=$IMG_MAUTIC_MCP
+      ;;
+    "openhands-app")
+      container_image=$IMG_OPENHANDS_APP
+      ;;
 #ADD_NEW_SCRIPT_IMG_BY_NAME_HERE
     *)
       ;;
@@ -46880,6 +47242,8 @@ function checkAddAllNewSvcs()
   checkAddServiceToConfig "Umami" "UMAMI_INIT_ENV=false,UMAMI_ADMIN_USERNAME=,UMAMI_ADMIN_PASSWORD=,UMAMI_ADMIN_API_KEY=,UMAMI_DATABASE_NAME=,UMAMI_DATABASE_USER=,UMAMI_DATABASE_USER_PASSWORD=,UMAMI_DATABASE_READONLYUSER=,UMAMI_DATABASE_READONLYUSER_PASSWORD=,UMAMI_REDIS_PASSWORD=,UMAMI_APP_SECRET=,UMAMI_2FA_ENCRYPTION_KEY=" $CONFIG_FILE false
   checkAddServiceToConfig "DeerFlow" "DEERFLOW_INIT_ENV=false,DEERFLOW_ADMIN_USERNAME=,DEERFLOW_ADMIN_EMAIL_ADDRESS=,DEERFLOW_ADMIN_PASSWORD=,DEERFLOW_DATABASE_NAME=,DEERFLOW_DATABASE_USER=,DEERFLOW_DATABASE_USER_PASSWORD=,DEERFLOW_DATABASE_READONLYUSER=,DEERFLOW_DATABASE_READONLYUSER_PASSWORD=,DEERFLOW_REDIS_PASSWORD=,DEERFLOW_BETTER_AUTH_SECRET=,DEERFLOW_INTERNAL_AUTH_TOKEN=,DEERFLOW_AUTH_JWT_SECRET=,DEERFLOW_CREDENTIALS_KEY=,DEERFLOW_ADMIN_API_KEY=" $CONFIG_FILE false
   checkAddServiceToConfig "UnoPim" "UNOPIM_INIT_ENV=false,UNOPIM_ADMIN_USERNAME=,UNOPIM_ADMIN_EMAIL_ADDRESS=,UNOPIM_ADMIN_PASSWORD=,UNOPIM_DATABASE_NAME=,UNOPIM_DATABASE_USER=,UNOPIM_DATABASE_USER_PASSWORD=,UNOPIM_DATABASE_READONLYUSER=,UNOPIM_DATABASE_READONLYUSER_PASSWORD=,UNOPIM_REDIS_PASSWORD=,UNOPIM_APP_KEY=,UNOPIM_ES_USER=,UNOPIM_ES_PASS=,UNOPIM_ADMIN_API_KEY=" $CONFIG_FILE false
+  checkAddServiceToConfig "Mautic" "MAUTIC_INIT_ENV=false,MAUTIC_ADMIN_USERNAME=,MAUTIC_ADMIN_EMAIL_ADDRESS=,MAUTIC_ADMIN_PASSWORD=,MAUTIC_ADMIN_API_KEY=,MAUTIC_DATABASE_NAME=,MAUTIC_DATABASE_ROOT_PASSWORD=,MAUTIC_DATABASE_USER=,MAUTIC_DATABASE_USER_PASSWORD=,MAUTIC_DATABASE_READONLYUSER=,MAUTIC_DATABASE_READONLYUSER_PASSWORD=,MAUTIC_REDIS_PASSWORD=,MAUTIC_SECRET_KEY=,MAUTIC_OIDC_CLIENT_ID=,MAUTIC_OIDC_CLIENT_SECRET=" $CONFIG_FILE false
+  checkAddServiceToConfig "OpenHands" "OPENHANDS_INIT_ENV=false,OPENHANDS_API_KEY=,OPENHANDS_SECRET_KEY=" $CONFIG_FILE false
 #ADD_NEW_ADD_SVC_CONFIG_HERE
   checkAddVarsToServiceConfig "Mailu" "MAILU_API_TOKEN=" $CONFIG_FILE false
   checkAddVarsToServiceConfig "PhotoPrism" "PHOTOPRISM_INIT_ENV=false" $CONFIG_FILE false
@@ -97368,9 +97732,11 @@ function installActivePieces()
     updateConfigVar ACTIVEPIECES_INIT_ENV $ACTIVEPIECES_INIT_ENV
   fi
   sleep 3
-  docker exec activepieces-db /dbexport/setupDBSettings.sh > /dev/null 2>&1
-  rm -f $HSHQ_STACKS_DIR/activepieces/dbexport/setupDBSettings.sh
-  docker container restart activepieces-app > /dev/null 2>&1
+  #echo "Initializing db..."
+  #docker exec activepieces-db /dbexport/setupDBSettings.sh > /dev/null 2>&1
+  #rm -f $HSHQ_STACKS_DIR/activepieces/dbexport/setupDBSettings.sh
+  #echo "Restarting container..."
+  #docker container restart activepieces-app > /dev/null 2>&1
   addReadOnlyUserToDatabase ActivePieces postgres activepieces-db $ACTIVEPIECES_DATABASE_NAME $ACTIVEPIECES_DATABASE_USER $ACTIVEPIECES_DATABASE_USER_PASSWORD $HSHQ_STACKS_DIR/activepieces/dbexport $ACTIVEPIECES_DATABASE_READONLYUSER $ACTIVEPIECES_DATABASE_READONLYUSER_PASSWORD
   if [ -z "$FMLNAME_ACTIVEPIECES_APP" ]; then
     set +e
@@ -97467,7 +97833,7 @@ services:
       - AP_CONTAINER_TYPE=APP
 
   activepieces-worker:
-    image: $(getScriptImageByContainerName activepieces-worker)
+    image: $(getScriptImageByContainerName activepieces-app)
     container_name: activepieces-worker
     hostname: activepieces-worker
     restart: unless-stopped
@@ -97620,10 +97986,17 @@ function performUpdateActivePieces()
       return
     ;;
     3)
-      newVer=v3
+      newVer=v4
       curImageList=mirror.gcr.io/postgres:16.9-bookworm,ghcr.io/activepieces/activepieces:0.90.4,mirror.gcr.io/valkey/valkey:alpine3.23
-      image_update_map[0]="mirror.gcr.io/postgres:16.9-bookworm,mirror.gcr.io/postgres:16.9-bookworm"
-      image_update_map[1]="ghcr.io/activepieces/activepieces:0.90.4,ghcr.io/activepieces/activepieces:0.90.4"
+      image_update_map[0]="mirror.gcr.io/postgres:16.9-bookworm,mirror.gcr.io/pgvector/pgvector:pg17"
+      image_update_map[1]="ghcr.io/activepieces/activepieces:0.90.4,ghcr.io/activepieces/activepieces:0.95.0"
+      image_update_map[2]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
+    ;;
+    4)
+      newVer=v4
+      curImageList=mirror.gcr.io/pgvector/pgvector:pg17,ghcr.io/activepieces/activepieces:0.95.0,mirror.gcr.io/valkey/valkey:alpine3.23
+      image_update_map[0]="mirror.gcr.io/pgvector/pgvector:pg17,mirror.gcr.io/pgvector/pgvector:pg17"
+      image_update_map[1]="ghcr.io/activepieces/activepieces:0.95.0,ghcr.io/activepieces/activepieces:0.95.0"
       image_update_map[2]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
     ;;
     *)
@@ -97644,7 +98017,7 @@ $STACK_VERSION_PREFIX activepieces v3
 
 services:
   activepieces-db:
-    image: mirror.gcr.io/postgres:16.9-bookworm
+    image: mirror.gcr.io/pgvector/pgvector:pg17
     container_name: activepieces-db
     hostname: activepieces-db
     user: "\${PORTAINER_UID}:\${PORTAINER_GID}"
@@ -108020,6 +108393,7 @@ function outputDBsList()
 "Umami" postgres umami-db $UMAMI_DATABASE_NAME $UMAMI_DATABASE_READONLYUSER $UMAMI_DATABASE_READONLYUSER_PASSWORD
 "DeerFlow" postgres deerflow-db $DEERFLOW_DATABASE_NAME $DEERFLOW_DATABASE_READONLYUSER $DEERFLOW_DATABASE_READONLYUSER_PASSWORD
 "UnoPim" postgres unopim-db $UNOPIM_DATABASE_NAME $UNOPIM_DATABASE_READONLYUSER $UNOPIM_DATABASE_READONLYUSER_PASSWORD
+"Mautic" mysql mautic-db $MAUTIC_DATABASE_NAME $MAUTIC_DATABASE_READONLYUSER $MAUTIC_DATABASE_READONLYUSER_PASSWORD
 #ADD_NEW_AISTACK_DB_IMPORT_HERE
 EOFAS
 }
@@ -125769,6 +126143,14 @@ SecRule SERVER_NAME "@rx ^$SUB_PENPOT\." "id:9102700,phase:1,pass,nolog,t:none,c
 SecRule SERVER_NAME "@rx ^$SUB_DEERFLOW_APP\." "id:9102800,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
     SecRule REQUEST_URI "@rx ^/api/"
 
+SecRule SERVER_NAME "@rx ^$SUB_MAUTIC_APP\." "id:9102900,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetById=930120;ARGS"
+
+SecRule SERVER_NAME "@rx ^$SUB_MAUTIC_APP\." "id:9102901,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
+    SecRule REQUEST_URI "@rx ^/s/config/"
+
+SecRule SERVER_NAME "@rx ^$SUB_OPENHANDS_APP\." "id:9103100,phase:1,pass,nolog,t:none,chain,ctl:requestBodyAccess=Off"
+    SecRule REQUEST_URI "@rx ^/api/"
+
 EOFMT
   cat <<EOFMT > $HSHQ_STACKS_DIR/crowdsec/hshq-behavior.yaml
 # =====================================================================
@@ -130694,7 +131076,7 @@ MAIL_ENCRYPTION=starttls
 MAIL_FROM_ADDRESS=$EMAIL_ADMIN_EMAIL_ADDRESS
 MAIL_FROM_NAME=UnoPim $(getAdminEmailName)
 MAGIC_AI_ALLOWED_HOSTS=litellm-proxy
-ELASTICSEARCH_ENABLED=false
+ELASTICSEARCH_ENABLED=true
 ELASTICSEARCH_CONNECTION=default
 ELASTICSEARCH_HOST=unopim-elasticsearch:9200
 ELASTICSEARCH_USER=$UNOPIM_ES_USER
@@ -131205,6 +131587,1102 @@ function performUpdateUnoPim()
       image_update_map[2]="mirror.gcr.io/elasticsearch:8.19.26,mirror.gcr.io/elasticsearch:8.19.26"
       image_update_map[3]="ghcr.io/homeserverhq/unopim-mcp:v1.0,ghcr.io/homeserverhq/unopim-mcp:v1.0"
       image_update_map[4]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
+    ;;
+    *)
+      is_upgrade_error=true
+      perform_update_report="ERROR ($perform_stack_name): Unknown version (v$perform_stack_ver)"
+      return
+    ;;
+  esac
+  upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
+  perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+# Mautic
+function installMautic()
+{
+  set +e
+  is_integrate_hshq=$1
+  checkDeleteStackAndDirectory mautic "Mautic"
+  cdRes=$?
+  if [ $cdRes -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName mautic-db)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName mautic-app)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName mautic-redis)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName mautic-mcp)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  set -e
+  mkdir $HSHQ_STACKS_DIR/mautic
+  mkdir $HSHQ_STACKS_DIR/mautic/config
+  mkdir $HSHQ_STACKS_DIR/mautic/logs
+  mkdir $HSHQ_STACKS_DIR/mautic/files
+  mkdir $HSHQ_STACKS_DIR/mautic/images
+  mkdir $HSHQ_STACKS_DIR/mautic/cron
+  mkdir $HSHQ_STACKS_DIR/mautic/db
+  mkdir $HSHQ_STACKS_DIR/mautic/dbexport
+  chmod 777 $HSHQ_STACKS_DIR/mautic/dbexport
+  initServicesCredentials
+  set +e
+  addUserMailu alias $MAUTIC_ADMIN_USERNAME $HOMESERVER_DOMAIN $EMAIL_ADMIN_EMAIL_ADDRESS
+  MAUTIC_ADMIN_PASSWORD_HASH=$(htpasswd -bnBC 10 "" $MAUTIC_ADMIN_PASSWORD | tr -d ':\n')
+  outputConfigMautic
+  oidcBlock=$(cat $HOME/mautic.oidc)
+  rm -f $HOME/mautic.oidc
+  insertOIDCClientAuthelia mautic "$oidcBlock"
+  installStack mautic mautic-app "resuming normal operations" $HOME/mautic.env
+  retVal=$?
+  if [ $retVal -ne 0 ]; then
+    return $retVal
+  fi
+  if ! [ "$MAUTIC_INIT_ENV" = "true" ]; then
+    sendEmail -s "$FMLNAME_MAUTIC_APP Admin Login Info" -b "$FMLNAME_MAUTIC_APP Admin Username: $MAUTIC_ADMIN_USERNAME\n$FMLNAME_MAUTIC_APP Admin Email: $MAUTIC_ADMIN_EMAIL_ADDRESS\n$FMLNAME_MAUTIC_APP Admin Password: $MAUTIC_ADMIN_PASSWORD\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
+    MAUTIC_INIT_ENV=true
+    updateConfigVar MAUTIC_INIT_ENV $MAUTIC_INIT_ENV
+  fi
+  sleep 3
+  addMCPServerLiteLLM "mautic" "mau" "http://mautic-mcp:80/mcp" http none ""
+  performOnboardingMautic
+  addReadOnlyUserToDatabase Mautic mysql mautic-db $MAUTIC_DATABASE_NAME root $MAUTIC_DATABASE_ROOT_PASSWORD $HSHQ_STACKS_DIR/mautic/dbexport $MAUTIC_DATABASE_READONLYUSER $MAUTIC_DATABASE_READONLYUSER_PASSWORD
+  startStopStack mautic stop
+  startStopStack mautic start
+  if [ -z "$FMLNAME_MAUTIC_APP" ]; then
+    set +e
+    echo "ERROR: Formal name is empty, returning..."
+    return 1
+  fi
+  set -e
+  inner_block=""
+  inner_block=$inner_block">>https://$SUB_MAUTIC_APP.$HOMESERVER_DOMAIN {\n"
+  inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_SAFEHEADER\n"
+  inner_block=$inner_block">>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>reverse_proxy http://mautic-app {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>respond 404\n"
+  inner_block=$inner_block">>}"
+  updateCaddyBlocks $SUB_MAUTIC_APP $MANAGETLS_MAUTIC_APP "$is_integrate_hshq" $NETDEFAULT_MAUTIC_APP "$inner_block"
+  insertSubAuthelia $SUB_MAUTIC_APP.$HOMESERVER_DOMAIN ${LDAP_PRIMARY_USER_GROUP_NAME}
+  if ! [ "$is_integrate_hshq" = "false" ]; then
+    insertEnableSvcAll mautic "$FMLNAME_MAUTIC_APP" $USERTYPE_MAUTIC_APP "https://$SUB_MAUTIC_APP.$HOMESERVER_DOMAIN" "mautic.png" "$(getHeimdallOrderFromSub $SUB_MAUTIC_APP $USERTYPE_MAUTIC_APP)"
+    restartAllCaddyContainers
+    checkAddDBConnection true mautic "$FMLNAME_MAUTIC_APP" mysql mautic-db $MAUTIC_DATABASE_NAME $MAUTIC_DATABASE_USER $MAUTIC_DATABASE_USER_PASSWORD
+  fi
+}
+
+function outputConfigMautic()
+{
+  cat <<EOFMT > $HOME/mautic-compose.yml
+$STACK_VERSION_PREFIX mautic $(getScriptStackVersion mautic)
+
+services:
+  mautic-db:
+    image: $(getScriptImageByContainerName mautic-db)
+    container_name: mautic-db
+    hostname: mautic-db
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    command: mysqld --innodb-buffer-pool-size=128M --transaction-isolation=READ-COMMITTED --character-set-server=utf8mb4 --collation-server=utf8mb4_bin --max-connections=512 --innodb-rollback-on-timeout=OFF --innodb-lock-wait-timeout=120
+    networks:
+      - int-mautic-net
+      - dock-dbs-net
+    volumes:
+      - v-mautic-db:/var/lib/mysql
+      - \${PORTAINER_HSHQ_SCRIPTS_DIR}/user/exportMySQL.sh:/exportDB.sh:ro
+      - \${PORTAINER_HSHQ_STACKS_DIR}/mautic/dbexport:/dbexport
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.mautic-hourly-db.schedule=@every 1h"
+      - "ofelia.job-exec.mautic-hourly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.mautic-hourly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.mautic-hourly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.mautic-hourly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.mautic-hourly-db.email-from=Mautic Hourly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.mautic-hourly-db.mail-only-on-error=true"
+      - "ofelia.job-exec.mautic-monthly-db.schedule=0 0 8 1 * *"
+      - "ofelia.job-exec.mautic-monthly-db.command=/exportDB.sh"
+      - "ofelia.job-exec.mautic-monthly-db.smtp-host=$SMTP_HOSTNAME"
+      - "ofelia.job-exec.mautic-monthly-db.smtp-port=$SMTP_HOSTPORT"
+      - "ofelia.job-exec.mautic-monthly-db.email-to=$EMAIL_ADMIN_EMAIL_ADDRESS"
+      - "ofelia.job-exec.mautic-monthly-db.email-from=Mautic Monthly DB Export <$EMAIL_ADMIN_EMAIL_ADDRESS>"
+      - "ofelia.job-exec.mautic-monthly-db.mail-only-on-error=false"
+
+  mautic-app:
+    image: $(getScriptImageByContainerName mautic-app)
+    container_name: mautic-app
+    hostname: mautic-app
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - mautic-db
+      - mautic-redis
+    networks:
+      - int-mautic-net
+      - dock-ext-net
+      - dock-internalmail-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-mautic-config:/var/www/html/config
+      - v-mautic-logs:/var/www/html/var/logs
+      - v-mautic-files:/var/www/html/docroot/media/files
+      - v-mautic-images:/var/www/html/docroot/media/images
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          host=\$\$(printf '%s' "\$\$MAUTIC_SITE_URL" | sed -E 's#^https?://([^/:]+).*#\1#');
+          curl -fsS -o /dev/null -H "Host: \$\$host" http://127.0.0.1/
+      start_period: 30s
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    environment:
+      DOCKER_MAUTIC_ROLE: mautic_web
+
+  mautic-worker:
+    image: $(getScriptImageByContainerName mautic-app)
+    container_name: mautic-worker
+    hostname: mautic-worker
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - mautic-app
+    networks:
+      - int-mautic-net
+      - dock-ext-net
+      - dock-internalmail-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-mautic-config:/var/www/html/config
+      - v-mautic-logs:/var/www/html/var/logs
+      - v-mautic-files:/var/www/html/docroot/media/files
+      - v-mautic-images:/var/www/html/docroot/media/images
+    environment:
+      DOCKER_MAUTIC_ROLE: mautic_worker
+
+  mautic-cron:
+    image: $(getScriptImageByContainerName mautic-app)
+    container_name: mautic-cron
+    hostname: mautic-cron
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - mautic-app
+    networks:
+      - int-mautic-net
+      - dock-ext-net
+      - dock-internalmail-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-mautic-config:/var/www/html/config
+      - v-mautic-logs:/var/www/html/var/logs
+      - v-mautic-files:/var/www/html/docroot/media/files
+      - v-mautic-images:/var/www/html/docroot/media/images
+      - \${PORTAINER_HSHQ_STACKS_DIR}/mautic/cron:/opt/mautic/cron:ro
+    environment:
+      DOCKER_MAUTIC_ROLE: mautic_cron
+
+  mautic-mcp:
+    image: $(getScriptImageByContainerName mautic-mcp)
+    container_name: mautic-mcp
+    hostname: mautic-mcp
+    restart: unless-stopped
+    env_file: stack.env
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - int-mautic-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+
+  mautic-redis:
+    image: $(getScriptImageByContainerName mautic-redis)
+    container_name: mautic-redis
+    hostname: mautic-redis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: redis-server
+      --requirepass $MAUTIC_REDIS_PASSWORD
+    networks:
+      - dock-dbs-net
+      - int-mautic-net
+
+volumes:
+  v-mautic-db:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/mautic/db
+  v-mautic-config:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/mautic/config
+  v-mautic-logs:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/mautic/logs
+  v-mautic-files:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/mautic/files
+  v-mautic-images:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/mautic/images
+
+networks:
+  dock-proxy-net:
+    name: dock-proxy
+    external: true
+  dock-internalmail-net:
+    name: dock-internalmail
+    external: true
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-dbs-net:
+    name: dock-dbs
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+  int-mautic-net:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+EOFMT
+  cat <<EOFMT > $HOME/mautic.env
+TZ=\${PORTAINER_TZ}
+MYSQL_DATABASE=$MAUTIC_DATABASE_NAME
+MYSQL_ROOT_PASSWORD=$MAUTIC_DATABASE_ROOT_PASSWORD
+MYSQL_USER=$MAUTIC_DATABASE_USER
+MYSQL_PASSWORD=$MAUTIC_DATABASE_USER_PASSWORD
+MAUTIC_SITE_URL=https://$SUB_MAUTIC_APP.$HOMESERVER_DOMAIN
+MAUTIC_SECRET_KEY=$MAUTIC_SECRET_KEY
+MAUTIC_TRUSTED_HOSTS=["$SUB_MAUTIC_APP.$HOMESERVER_DOMAIN"]
+MAUTIC_TRUSTED_PROXIES=["$DOCKER_NETWORK_RESERVED_RANGE"]
+MAUTIC_DB_HOST=mautic-db
+MAUTIC_DB_PORT=3306
+MAUTIC_DB_DATABASE=$MAUTIC_DATABASE_NAME
+MAUTIC_DB_USER=$MAUTIC_DATABASE_USER
+MAUTIC_DB_PASSWORD=$MAUTIC_DATABASE_USER_PASSWORD
+MAUTIC_CACHE_ADAPTER=Mautic\CacheBundle\Cache\Adapter\RedisTagAwareAdapter
+MAUTIC_CACHE_ADAPTER_TAG_AWARE=Mautic\CacheBundle\Cache\Adapter\RedisTagAwareAdapter
+MAUTIC_CACHE_ADAPTER_REDIS={"dsn":["redis://:$MAUTIC_REDIS_PASSWORD@mautic-redis:6379"]}
+MAUTIC_CACHE_PREFIX=mautic_
+MAUTIC_REDIS_PRIMARY_ONLY=true
+MAUTIC_MESSENGER_DSN_EMAIL=doctrine://default?queue_name=email
+MAUTIC_MESSENGER_DSN_HIT=doctrine://default?queue_name=hit
+MAUTIC_MESSENGER_DSN_FAILED=doctrine://default?queue_name=failed
+DOCKER_MAUTIC_WORKERS_CONSUME_EMAIL=2
+DOCKER_MAUTIC_WORKERS_CONSUME_HIT=2
+DOCKER_MAUTIC_WORKERS_CONSUME_FAILED=1
+MAUTIC_MAILER_DSN=smtp://$SMTP_HOSTNAME:$SMTP_HOSTPORT/?ignoreTLS=true
+MAUTIC_MAILER_FROM_NAME=$HOMESERVER_NAME
+MAUTIC_MAILER_FROM_EMAIL=$EMAIL_ADMIN_EMAIL_ADDRESS
+MAUTIC_MAILER_REPLY_TO_EMAIL=
+MAUTIC_MAILER_RETURN_PATH=
+MAUTIC_OPEN_ID_IS_ENABLED=1
+MAUTIC_OPEN_ID_IS_REQUIRED=0
+MAUTIC_OPEN_ID_IS_USER_REGISTRATION_ALLOWED=1
+MAUTIC_OPEN_ID_REGISTERED_USER_ROLE=2
+MAUTIC_OPEN_ID_CLIENT_URL=https://$SUB_AUTHELIA.$HOMESERVER_DOMAIN
+MAUTIC_OPEN_ID_CLIENT_ID=$MAUTIC_OIDC_CLIENT_ID
+MAUTIC_OPEN_ID_CLIENT_SECRET=$MAUTIC_OIDC_CLIENT_SECRET
+MAUTIC_OPEN_ID_MAPPING_FIELD=preferred_username
+PHP_INI_VALUE_DATE_TIMEZONE=$TZ
+PHP_INI_VALUE_MEMORY_LIMIT=512M
+PHP_INI_VALUE_UPLOAD_MAX_FILESIZE=512M
+PHP_INI_VALUE_POST_MAX_FILESIZE=512M
+PHP_INI_VALUE_MAX_EXECUTION_TIME=300
+MAUTIC_BASE_URL=http://mautic-app:80
+MCP_SERVER_PORT=80
+ALLOW_ALL_AGGREGATE=false
+IS_STATEFUL=false
+MAUTIC_PUBLIC_URL=https://$SUB_MAUTIC_APP.$HOMESERVER_DOMAIN
+EOFMT
+  cat <<EOFMT > $HSHQ_STACKS_DIR/mautic/cron/mautic
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+BASH_ENV=/tmp/cron.env
+
+# Required jobs (staggered so they do not start together)
+0,15,30,45 * * * * php /var/www/html/bin/console mautic:segments:update --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+5,20,35,50 * * * * php /var/www/html/bin/console mautic:campaigns:update --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+10,25,40,55 * * * * php /var/www/html/bin/console mautic:campaigns:trigger --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+
+# Frequency-rule marketing messages and scheduled segment broadcasts
+2-59/5 * * * * php /var/www/html/bin/console mautic:messages:send --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+4-59/5 * * * * php /var/www/html/bin/console mautic:broadcasts:send --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+
+# Pick winners for scheduled segment email A/B tests
+17 * * * * php /var/www/html/bin/console mautic:email:sendwinner --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+
+# Scheduled reports and cleanup of old report exports
+3-59/5 * * * * php /var/www/html/bin/console mautic:reports:scheduler --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+41 3 * * * php /var/www/html/bin/console mautic:reports:scheduler --cleanup-only --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+
+# Background imports and exports
+*/3 * * * * php /var/www/html/bin/console mautic:import --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+1-59/3 * * * * php /var/www/html/bin/console mautic:contacts:scheduled_export --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+
+# Apply queued custom-field column changes
+*/15 * * * * php /var/www/html/bin/console mautic:custom-field:create-column --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+*/15 * * * * php /var/www/html/bin/console mautic:custom-field:delete-column --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+
+# Batched webhooks
+* * * * * php /var/www/html/bin/console mautic:webhooks:process --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+
+# Monitored inbox: bounces, unsubscribe requests, and contact replies
+* * * * * php /var/www/html/bin/console mautic:email:fetch --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+
+# MaxMind GeoLite2 database (updated monthly by MaxMind; weekly refresh is harmless)
+15 3 * * 2 php /var/www/html/bin/console mautic:iplookup:download --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+
+# ---------------------------------------------------------------------------
+# Optional jobs. Enable only the ones that apply to your installation.
+# ---------------------------------------------------------------------------
+
+# CRM and other integrations. Use --integration=<Name> when more than one
+# integration needs syncing.
+#*/15 * * * * php /var/www/html/bin/console mautic:integration:fetchleads --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+#*/15 * * * * php /var/www/html/bin/console mautic:integration:pushactivity --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+
+# MaxMind CCPA "Do Not Sell" compliance
+#2 3 * * 0 php /var/www/html/bin/console mautic:donotsell:download --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+#12 3 * * 0 php /var/www/html/bin/console mautic:max-mind:purge --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+
+# Destructive: permanently deletes old audit logs, anonymous contacts, and
+# visitor page hits. Review the retention period and run with --dry-run first.
+#1 2 * * * php /var/www/html/bin/console mautic:maintenance:cleanup --days-old=365 --no-interaction --no-ansi 2>&1 | tee /tmp/stdout
+EOFMT
+  MAUTIC_OIDC_CLIENT_SECRET_HASH=$(htpasswd -bnBC 10 "" $MAUTIC_OIDC_CLIENT_SECRET | tr -d ':\n')
+  cat <<EOFIM > $HOME/mautic.oidc
+# Authelia OIDC Client mautic BEGIN
+      - client_id: $MAUTIC_OIDC_CLIENT_ID
+        client_name: Mautic
+        client_secret: '$MAUTIC_OIDC_CLIENT_SECRET_HASH'
+        public: false
+        authorization_policy: ${LDAP_PRIMARY_USER_GROUP_NAME}_auth
+        redirect_uris:
+          - https://$SUB_MAUTIC_APP.$HOMESERVER_DOMAIN/s/open_id/login_check
+        require_pkce: false
+        pkce_challenge_method: ''
+        scopes:
+          - openid
+          - profile
+          - email
+        response_types:
+          - code
+        grant_types:
+          - authorization_code
+          - refresh_token
+        access_token_signed_response_alg: none
+        userinfo_signed_response_alg: none
+        token_endpoint_auth_method: client_secret_basic
+# Authelia OIDC Client mautic END
+EOFIM
+}
+
+function performOnboardingMautic()
+{
+  local site_url="https://$SUB_MAUTIC_APP.$HOMESERVER_DOMAIN"
+  local admin_username="$MAUTIC_ADMIN_USERNAME"
+  local admin_password="$MAUTIC_ADMIN_PASSWORD"
+  local admin_email="$MAUTIC_ADMIN_EMAIL_ADDRESS"
+  local admin_first_name="$(getAdminEmailName)"
+  local admin_last_name="Mautic"
+  local api_key="$MAUTIC_ADMIN_API_KEY"
+  local api_client_name="MCP"
+  local power_user_role_id="2"
+  local power_user_role_name="Power User"
+  local power_user_role_description="Non-admin access to company marketing tools"
+
+  # Step 1: run the installer only when local.php is not yet installed.
+  if ! docker exec -u www-data mautic-app php -r '
+    $file = "/var/www/html/config/local.php";
+    $parameters = [];
+    if (file_exists($file)) {
+        include $file;
+    }
+    exit(!empty($parameters["db_driver"]) && !empty($parameters["site_url"]) ? 0 : 1);
+  '; then
+    docker exec -u www-data \
+      -e "ONBOARD_SITE_URL=$site_url" \
+      -e "ONBOARD_ADMIN_USERNAME=$admin_username" \
+      -e "ONBOARD_ADMIN_PASSWORD=$admin_password" \
+      -e "ONBOARD_ADMIN_EMAIL=$admin_email" \
+      -e "ONBOARD_ADMIN_FIRST_NAME=$admin_first_name" \
+      -e "ONBOARD_ADMIN_LAST_NAME=$admin_last_name" \
+      mautic-app sh -c '
+        cd /var/www/html || exit 1
+        php bin/console mautic:install "$ONBOARD_SITE_URL" \
+          --no-interaction \
+          --force \
+          --db_driver=pdo_mysql \
+          --db_host="$MAUTIC_DB_HOST" \
+          --db_port="${MAUTIC_DB_PORT:-3306}" \
+          --db_name="$MAUTIC_DB_DATABASE" \
+          --db_user="$MAUTIC_DB_USER" \
+          --db_password="$MAUTIC_DB_PASSWORD" \
+          --db_backup_tables=true \
+          --admin_firstname="$ONBOARD_ADMIN_FIRST_NAME" \
+          --admin_lastname="$ONBOARD_ADMIN_LAST_NAME" \
+          --admin_username="$ONBOARD_ADMIN_USERNAME" \
+          --admin_email="$ONBOARD_ADMIN_EMAIL" \
+          --admin_password="$ONBOARD_ADMIN_PASSWORD"
+      ' || return 1
+  fi
+
+  # Step 2: update local.php, admin user, API client, and preset API key.
+  docker exec -i -u www-data \
+    -e "ONBOARD_SITE_URL=$site_url" \
+    -e "ONBOARD_ADMIN_USERNAME=$admin_username" \
+    -e "ONBOARD_ADMIN_PASSWORD=$admin_password" \
+    -e "ONBOARD_ADMIN_EMAIL=$admin_email" \
+    -e "ONBOARD_ADMIN_FIRST_NAME=$admin_first_name" \
+    -e "ONBOARD_ADMIN_LAST_NAME=$admin_last_name" \
+    -e "ONBOARD_API_KEY=$api_key" \
+    -e "ONBOARD_API_CLIENT_NAME=$api_client_name" \
+    -e "ONBOARD_POWER_USER_ROLE_ID=$power_user_role_id" \
+    -e "ONBOARD_POWER_USER_ROLE_NAME=$power_user_role_name" \
+    -e "ONBOARD_POWER_USER_ROLE_DESCRIPTION=$power_user_role_description" \
+    mautic-app php <<'PHP' || return 1
+<?php
+$configFile = '/var/www/html/config/local.php';
+$parameters = [];
+if (file_exists($configFile)) {
+    include $configFile;
+}
+if (!is_array($parameters)) {
+    $parameters = [];
+}
+
+$dbHost = getenv('MAUTIC_DB_HOST') ?: 'mautic-db';
+$dbPort = getenv('MAUTIC_DB_PORT') ?: '3306';
+$dbName = getenv('MAUTIC_DB_DATABASE') ?: (getenv('MYSQL_DATABASE') ?: 'mautic');
+$dbUser = getenv('MAUTIC_DB_USER') ?: getenv('MYSQL_USER');
+$dbPass = getenv('MAUTIC_DB_PASSWORD') ?: getenv('MYSQL_PASSWORD');
+
+$siteUrl = rtrim((string) getenv('ONBOARD_SITE_URL'), '/');
+$adminUsername = (string) getenv('ONBOARD_ADMIN_USERNAME');
+$adminPassword = (string) getenv('ONBOARD_ADMIN_PASSWORD');
+$adminEmail = (string) getenv('ONBOARD_ADMIN_EMAIL');
+$adminFirstName = (string) getenv('ONBOARD_ADMIN_FIRST_NAME');
+$adminLastName = (string) getenv('ONBOARD_ADMIN_LAST_NAME');
+$apiKey = (string) getenv('ONBOARD_API_KEY');
+$apiClientName = (string) getenv('ONBOARD_API_CLIENT_NAME');
+$powerUserRoleId = (int) getenv('ONBOARD_POWER_USER_ROLE_ID');
+$powerUserRoleName = (string) getenv('ONBOARD_POWER_USER_ROLE_NAME');
+$powerUserRoleDescription = (string) getenv('ONBOARD_POWER_USER_ROLE_DESCRIPTION');
+
+$trustedProxies = json_decode((string) getenv('MAUTIC_TRUSTED_PROXIES'), true);
+$trustedHosts = json_decode((string) getenv('MAUTIC_TRUSTED_HOSTS'), true);
+
+if ($siteUrl === '' || $adminUsername === '' || $adminPassword === '' || $adminEmail === '' || $apiKey === '' || $powerUserRoleId <= 0 || $powerUserRoleName === '') {
+    fwrite(STDERR, "Missing required onboarding value\n");
+    exit(1);
+}
+
+function onboard_uuid(): string
+{
+    $bytes = random_bytes(16);
+    $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
+    $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
+
+    return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
+}
+
+$parameters['db_driver'] = 'pdo_mysql';
+$parameters['db_host'] = $dbHost;
+$parameters['db_port'] = $dbPort;
+$parameters['db_name'] = $dbName;
+$parameters['db_user'] = $dbUser;
+$parameters['db_password'] = $dbPass;
+$parameters['db_table_prefix'] = $parameters['db_table_prefix'] ?? null;
+$parameters['db_backup_tables'] = 0;
+$parameters['db_backup_prefix'] = $parameters['db_backup_prefix'] ?? 'bak_';
+$parameters['site_url'] = $siteUrl;
+$parameters['api_enabled'] = true;
+
+if (is_array($trustedProxies)) {
+    $parameters['trusted_proxies'] = $trustedProxies;
+}
+if (is_array($trustedHosts)) {
+    $parameters['trusted_hosts'] = $trustedHosts;
+}
+
+if (empty($parameters['secret_key']) || $parameters['secret_key'] === 'temp') {
+    $parameters['secret_key'] = bin2hex(random_bytes(32));
+}
+
+$rendered = "<?php\n\$parameters = " . var_export($parameters, true) . ";\n";
+if (file_put_contents($configFile, $rendered, LOCK_EX) === false) {
+    fwrite(STDERR, "Failed to write local.php\n");
+    exit(1);
+}
+if (function_exists('opcache_invalidate')) {
+    @opcache_invalidate($configFile, true);
+}
+
+require '/var/www/html/vendor/autoload.php';
+
+$pdo = new PDO(
+    sprintf('mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4', $dbHost, $dbPort, $dbName),
+    $dbUser,
+    $dbPass,
+    [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    ]
+);
+
+$pdo->beginTransaction();
+
+try {
+    $stmt = $pdo->query('SELECT id FROM roles WHERE is_admin = 1 ORDER BY id ASC LIMIT 1');
+    $roleId = $stmt->fetchColumn();
+    if (!$roleId) {
+        throw new RuntimeException('No admin role found; Mautic installation is incomplete.');
+    }
+
+    $powerUserPermissions = [
+        'lead:fields' => ['full'],
+        'lead:leads' => ['full'],
+        'lead:notes' => ['full'],
+        'lead:lists' => ['full'],
+        'lead:imports' => ['full'],
+        'lead:export' => ['full'],
+        'category:categories' => ['full'],
+        'asset:assets' => ['full'],
+        'asset:categories' => ['full'],
+        'campaign:campaigns' => ['full'],
+        'campaign:categories' => ['full'],
+        'campaign:imports' => ['full'],
+        'campaign:export' => ['full'],
+        'email:emails' => ['full'],
+        'email:categories' => ['full'],
+        'form:forms' => ['full'],
+        'form:categories' => ['full'],
+        'form:export' => ['full'],
+        'page:pages' => ['full'],
+        'page:preference_center' => ['full'],
+        'page:categories' => ['full'],
+        'dynamiccontent:dynamiccontents' => ['full'],
+        'dynamiccontent:categories' => ['full'],
+        'focus:items' => ['full'],
+        'focus:categories' => ['full'],
+        'mauticSocial:tweets' => ['full'],
+        'mauticSocial:monitoring' => ['full'],
+        'mauticSocial:categories' => ['full'],
+        'notification:notifications' => ['full'],
+        'notification:mobile_notifications' => ['full'],
+        'notification:categories' => ['full'],
+        'point:points' => ['full'],
+        'point:triggers' => ['full'],
+        'point:groups' => ['full'],
+        'point:insights' => ['full'],
+        'point:categories' => ['full'],
+        'project:project' => ['full'],
+        'report:reports' => ['full'],
+        'report:export' => ['full'],
+        'sms:smses' => ['full'],
+        'sms:categories' => ['full'],
+        'stage:stages' => ['full'],
+        'stage:categories' => ['full'],
+        'tagManager:tagManager' => ['full'],
+        'user:profile' => ['full'],
+    ];
+
+    $stmt = $pdo->prepare('SELECT id FROM roles WHERE id = ? LIMIT 1');
+    $stmt->execute([$powerUserRoleId]);
+    if ($stmt->fetchColumn()) {
+        $stmt = $pdo->prepare(
+            'UPDATE roles
+             SET name = ?, description = ?, is_admin = 0, is_published = 1, readable_permissions = ?, date_modified = NOW()
+             WHERE id = ?'
+        );
+        $stmt->execute([
+            $powerUserRoleName,
+            $powerUserRoleDescription,
+            serialize($powerUserPermissions),
+            $powerUserRoleId,
+        ]);
+    } else {
+        $stmt = $pdo->prepare(
+            'INSERT INTO roles
+                (id, is_published, date_added, date_modified, name, description, is_admin, readable_permissions, uuid)
+             VALUES (?, 1, NOW(), NOW(), ?, ?, 0, ?, ?)'
+        );
+        $stmt->execute([
+            $powerUserRoleId,
+            $powerUserRoleName,
+            $powerUserRoleDescription,
+            serialize($powerUserPermissions),
+            onboard_uuid(),
+        ]);
+    }
+
+    $stmt = $pdo->prepare('DELETE FROM permissions WHERE role_id = ?');
+    $stmt->execute([$powerUserRoleId]);
+
+    $stmt = $pdo->prepare(
+        'INSERT INTO permissions (role_id, bundle, name, bitwise, uuid)
+         VALUES (?, ?, ?, ?, ?)'
+    );
+    foreach ($powerUserPermissions as $rawPermission => $levels) {
+        [$bundle, $name] = explode(':', $rawPermission, 2);
+        $stmt->execute([$powerUserRoleId, $bundle, $name, 1024, onboard_uuid()]);
+    }
+
+    $hasher = new \Symfony\Component\PasswordHasher\Hasher\NativePasswordHasher();
+    $passwordHash = $hasher->hash($adminPassword);
+
+    $stmt = $pdo->prepare('SELECT id, preferences FROM users WHERE username = ? LIMIT 1');
+    $stmt->execute([$adminUsername]);
+    $existingAdmin = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$existingAdmin) {
+        $stmt = $pdo->prepare('SELECT id, preferences FROM users WHERE email = ? LIMIT 1');
+        $stmt->execute([$adminEmail]);
+        $existingAdmin = $stmt->fetch(PDO::FETCH_ASSOC);
+    }
+
+    $userId = $existingAdmin['id'] ?? null;
+    $adminPreferences = [];
+    if (!empty($existingAdmin['preferences'])) {
+        $decodedPreferences = @unserialize((string) $existingAdmin['preferences']);
+        if (is_array($decodedPreferences)) {
+            $adminPreferences = $decodedPreferences;
+        }
+    }
+    $adminPreferences['theme'] = 'dark';
+
+    if ($userId) {
+        $stmt = $pdo->prepare(
+            'UPDATE users
+             SET username = ?, password = ?, first_name = ?, last_name = ?, email = ?, role_id = ?, is_published = 1, preferences = ?, date_modified = NOW()
+             WHERE id = ?'
+        );
+        $stmt->execute([
+            $adminUsername,
+            $passwordHash,
+            $adminFirstName,
+            $adminLastName,
+            $adminEmail,
+            $roleId,
+            serialize($adminPreferences),
+            $userId,
+        ]);
+    } else {
+        $stmt = $pdo->prepare(
+            'INSERT INTO users
+                (role_id, is_published, date_added, date_modified, username, password, first_name, last_name, email, preferences)
+             VALUES (?, 1, NOW(), NOW(), ?, ?, ?, ?, ?, ?)'
+        );
+        $stmt->execute([
+            $roleId,
+            $adminUsername,
+            $passwordHash,
+            $adminFirstName,
+            $adminLastName,
+            $adminEmail,
+            serialize($adminPreferences),
+        ]);
+        $userId = (int) $pdo->lastInsertId();
+    }
+
+    $stmt = $pdo->prepare('SELECT id FROM oauth2_clients WHERE name = ? ORDER BY id ASC LIMIT 1');
+    $stmt->execute([$apiClientName]);
+    $clientId = $stmt->fetchColumn();
+
+    $redirectUris = serialize([$siteUrl]);
+    $grantTypes = serialize(['authorization_code', 'refresh_token', 'client_credentials']);
+
+    if ($clientId) {
+        $stmt = $pdo->prepare(
+            'UPDATE oauth2_clients
+             SET role_id = ?, redirect_uris = ?, allowed_grant_types = ?
+             WHERE id = ?'
+        );
+        $stmt->execute([$roleId, $redirectUris, $grantTypes, $clientId]);
+    } else {
+        $stmt = $pdo->prepare(
+            'INSERT INTO oauth2_clients
+                (role_id, name, random_id, secret, redirect_uris, allowed_grant_types)
+             VALUES (?, ?, ?, ?, ?, ?)'
+        );
+        $stmt->execute([
+            $roleId,
+            $apiClientName,
+            bin2hex(random_bytes(20)),
+            bin2hex(random_bytes(20)),
+            $redirectUris,
+            $grantTypes,
+        ]);
+        $clientId = (int) $pdo->lastInsertId();
+    }
+
+    $stmt = $pdo->prepare('INSERT IGNORE INTO oauth2_user_client_xref (client_id, user_id) VALUES (?, ?)');
+    $stmt->execute([$clientId, $userId]);
+
+    $stmt = $pdo->prepare('DELETE FROM oauth2_accesstokens WHERE token = ?');
+    $stmt->execute([$apiKey]);
+
+    $stmt = $pdo->prepare(
+        'INSERT INTO oauth2_accesstokens (client_id, user_id, token, expires_at, scope)
+         VALUES (?, ?, ?, NULL, NULL)'
+    );
+    $stmt->execute([$clientId, $userId, $apiKey]);
+
+    $pdo->commit();
+} catch (Throwable $e) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    fwrite(STDERR, 'Database setup failed: ' . $e->getMessage() . "\n");
+    exit(1);
+}
+
+echo "Mautic onboarding complete for user '$adminUsername' with preset API token and power-user role '$powerUserRoleName' (ID $powerUserRoleId).\n";
+PHP
+
+  # Step 3: rebuild config cache and clear Mautic cache.
+  docker exec -u www-data mautic-app sh -c '
+    cd /var/www/html || exit 1
+    php bin/console cache:clear --no-interaction &&
+    php bin/console mautic:cache:clear --no-interaction
+  ' || return 1
+}
+
+function performUpdateMautic()
+{
+  perform_stack_name=mautic
+  prepPerformUpdate
+  if [ $? -ne 0 ]; then return 1; fi
+  # The current version is included as a placeholder for when the next version arrives.
+  case "$perform_stack_ver" in
+    1)
+      newVer=v1
+      curImageList=mirror.gcr.io/mariadb:12.0.2-ubi10,mautic/mautic:7.3.0-apache,mirror.gcr.io/valkey/valkey:alpine3.23,ghcr.io/homeserverhq/mautic-mcp:v1.0
+      image_update_map[0]="mirror.gcr.io/mariadb:12.0.2-ubi10,mirror.gcr.io/mariadb:12.0.2-ubi10"
+      image_update_map[1]="mautic/mautic:7.3.0-apache,mautic/mautic:7.3.0-apache"
+      image_update_map[2]="mirror.gcr.io/valkey/valkey:alpine3.23,mirror.gcr.io/valkey/valkey:alpine3.23"
+      image_update_map[3]="ghcr.io/homeserverhq/mautic-mcp:v1.0,ghcr.io/homeserverhq/mautic-mcp:v1.0"
+    ;;
+    *)
+      is_upgrade_error=true
+      perform_update_report="ERROR ($perform_stack_name): Unknown version (v$perform_stack_ver)"
+      return
+    ;;
+  esac
+  upgradeStack "$perform_stack_name" "$perform_stack_id" "$oldVer" "$newVer" "$curImageList" "$perform_compose" doNothing false
+  perform_update_report="${perform_update_report}$stack_upgrade_report"
+}
+
+# OpenHands
+function installOpenHands()
+{
+  set +e
+  is_integrate_hshq=$1
+  checkDeleteStackAndDirectory openhands "OpenHands"
+  cdRes=$?
+  if [ $cdRes -ne 0 ]; then
+    return 1
+  fi
+  buildOrPullImage $(getScriptImageByContainerName openhands-app)
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  set -e
+  mkdir $HSHQ_STACKS_DIR/openhands
+  mkdir $HSHQ_STACKS_DIR/openhands/projects
+  mkdir $HSHQ_STACKS_DIR/openhands/data
+  sudo chown -R $USERID:10001 $HSHQ_STACKS_DIR/openhands/projects
+  sudo chown -R $USERID:10001 $HSHQ_STACKS_DIR/openhands/data
+  sudo chmod -R 2775 $HSHQ_STACKS_DIR/openhands/projects
+  sudo chmod -R 2775 $HSHQ_STACKS_DIR/openhands/data
+  initServicesCredentials
+  set +e
+  outputConfigOpenHands
+  installStack openhands openhands-app "All services started" $HOME/openhands.env
+  retVal=$?
+  if [ $retVal -ne 0 ]; then
+    return $retVal
+  fi
+  if ! [ "$OPENHANDS_INIT_ENV" = "true" ]; then
+    sendEmail -s "$FMLNAME_OPENHANDS_APP Login Info" -b "$FMLNAME_OPENHANDS_APP API Key: $OPENHANDS_API_KEY\n" -f "$(getAdminEmailName) <$EMAIL_SMTP_EMAIL_ADDRESS>"
+    OPENHANDS_INIT_ENV=true
+    updateConfigVar OPENHANDS_INIT_ENV $OPENHANDS_INIT_ENV
+  fi
+  sleep 3
+  performOnboardingOpenHands
+  if [ -z "$FMLNAME_OPENHANDS_APP" ]; then
+    set +e
+    echo "ERROR: Formal name is empty, returning..."
+    return 1
+  fi
+  set -e
+  inner_block=""
+  inner_block=$inner_block">>https://$SUB_OPENHANDS_APP.$HOMESERVER_DOMAIN {\n"
+  inner_block=$inner_block">>>>REPLACE-TLS-BLOCK\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_RIP\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_FWDAUTH\n"
+  inner_block=$inner_block">>>>import $CADDY_SNIPPET_SAFEHEADER\n"
+  inner_block=$inner_block">>>>handle @subnet {\n"
+  inner_block=$inner_block">>>>>>import $CADDY_SNIPPET_INTERNAL_GUARD\n"
+  inner_block=$inner_block">>>>>>reverse_proxy http://openhands-app:8000 {\n"
+  inner_block=$inner_block">>>>>>>>import $CADDY_SNIPPET_TRUSTEDPROXIES\n"
+  inner_block=$inner_block">>>>>>}\n"
+  inner_block=$inner_block">>>>}\n"
+  inner_block=$inner_block">>>>respond 404\n"
+  inner_block=$inner_block">>}"
+  updateCaddyBlocks $SUB_OPENHANDS_APP $MANAGETLS_OPENHANDS_APP "$is_integrate_hshq" $NETDEFAULT_OPENHANDS_APP "$inner_block"
+  insertSubAuthelia $SUB_OPENHANDS_APP.$HOMESERVER_DOMAIN ${LDAP_PRIMARY_USER_GROUP_NAME}
+  if ! [ "$is_integrate_hshq" = "false" ]; then
+    insertEnableSvcAll openhands "$FMLNAME_OPENHANDS_APP" $USERTYPE_OPENHANDS_APP "https://$SUB_OPENHANDS_APP.$HOMESERVER_DOMAIN" "openhands.png" "$(getHeimdallOrderFromSub $SUB_OPENHANDS_APP $USERTYPE_OPENHANDS_APP)"
+    restartAllCaddyContainers
+  fi
+}
+
+function outputConfigOpenHands()
+{
+  cat <<EOFMT > $HOME/openhands-compose.yml
+$STACK_VERSION_PREFIX openhands $(getScriptStackVersion openhands)
+
+services:
+  openhands-app:
+    image: $(getScriptImageByContainerName openhands-app)
+    container_name: openhands-app
+    hostname: openhands-app
+    restart: unless-stopped
+    env_file: stack.env
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - dock-ext-net
+      - dock-aipriv-net
+    volumes:
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+      - /usr/share/ca-certificates:/usr/share/ca-certificates:ro
+      - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
+      - v-openhands-data:/home/openhands/.openhands
+      - \${PORTAINER_HSHQ_STACKS_DIR}/openhands/projects:/projects
+
+volumes:
+  v-openhands-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: \${PORTAINER_HSHQ_STACKS_DIR}/openhands/data
+
+networks:
+  dock-ext-net:
+    name: dock-ext
+    external: true
+  dock-aipriv-net:
+    name: dock-aipriv
+    external: true
+
+EOFMT
+  cat <<EOFMT > $HOME/openhands.env
+TZ=\${PORTAINER_TZ}
+LOCAL_BACKEND_API_KEY=$OPENHANDS_API_KEY
+OH_SECRET_KEY=$OPENHANDS_SECRET_KEY
+LLM_API_KEY=$LITELLM_AUTH_KEY
+LLM_MODEL=litellm_proxy/LongContext
+LLM_BASE_URL=http://litellm-proxy:4000/v1
+AGENT_CANVAS_DISABLE_TELEMETRY=1
+DO_NOT_TRACK=1
+EOFMT
+}
+
+function performOnboardingOpenHands()
+{
+  set +e
+  docker exec -i openhands-app python3 - <<'PY'
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+PROFILE_NAME = "LongContext"
+MODEL = "litellm_proxy/LongContext"
+BASE_URL = "http://litellm-proxy:4000/v1"
+API_BASE = "http://127.0.0.1:8000"
+
+SESSION_KEY = os.environ.get("LOCAL_BACKEND_API_KEY", "").strip()
+if not SESSION_KEY:
+    sys.exit("ERROR: LOCAL_BACKEND_API_KEY is not set in openhands-app")
+
+API_KEY = os.environ.get("LLM_API_KEY", "").strip()
+if not API_KEY:
+    sys.exit("ERROR: LLM_API_KEY is not set in openhands-app")
+
+HEADERS = {
+    "X-Session-Api-Key": SESSION_KEY,
+    "Content-Type": "application/json",
+    "Accept": "application/json",
+}
+
+
+def api(method, path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(API_BASE + path, method=method, data=data, headers=HEADERS)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            raw = resp.read()
+            return json.loads(raw) if raw else None
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")
+        try:
+            detail = json.dumps(json.loads(detail), indent=2)
+        except Exception:
+            pass
+        sys.exit(f"ERROR: {method} {path} -> HTTP {exc.code}\n{detail}")
+    except urllib.error.URLError as exc:
+        sys.exit(f"ERROR: cannot reach {API_BASE + path}: {exc}")
+
+
+llm = {
+    "model": MODEL,
+    "api_key": API_KEY,
+    "auth_type": "api_key",
+    "base_url": BASE_URL,
+    "stream": True,
+    "drop_params": True,
+    "native_tool_calling": True,
+    "reasoning_effort": "high",
+    "enable_encrypted_reasoning": True,
+    "prompt_cache_retention": "24h",
+    "extended_thinking_budget": 200000,
+    "caching_prompt": True,
+    "usage_id": "default",
+    "is_subscription": False,
+}
+api("POST", f"/api/profiles/{PROFILE_NAME}", {"llm": llm, "include_secrets": True})
+api("POST", f"/api/profiles/{PROFILE_NAME}/activate")
+
+listing = api("GET", "/api/agent-profiles")
+profiles = listing.get("profiles") or []
+active_id = listing.get("active_agent_profile_id")
+target = next((p for p in profiles if p.get("id") == active_id and p.get("agent_kind") == "openhands"), None)
+if target is None:
+    target = next((p for p in profiles if p.get("name") == "default"), None)
+if target is None:
+    target = next((p for p in profiles if p.get("agent_kind") == "openhands"), None)
+if target is None:
+    sys.exit("ERROR: no OpenHands agent profile found")
+
+agent_name = target["name"]
+agent_profile = api("GET", f"/api/agent-profiles/{agent_name}")["profile"]
+if agent_profile.get("agent_kind") != "openhands":
+    sys.exit(f"ERROR: agent profile {agent_name!r} is not an OpenHands profile")
+
+agent_profile["llm_profile_ref"] = PROFILE_NAME
+agent_profile["available_llm_profile_refs"] = [PROFILE_NAME]
+api("POST", f"/api/agent-profiles/{agent_name}", agent_profile)
+
+agent_profile_id = agent_profile["id"]
+api("POST", f"/api/agent-profiles/{agent_profile_id}/activate")
+api("PATCH", "/api/settings", {
+    "active_profile": PROFILE_NAME,
+    "active_agent_profile_id": agent_profile_id,
+    "misc_settings_diff": {
+        "app_preferences": {"user_consents_to_analytics": False},
+        "telemetry": {"consent": "denied"},
+    },
+})
+automation_consent = api("POST", "/api/automation/v1/telemetry/consent", {"consent_granted": False})
+
+settings = api("GET", "/api/settings")
+active_llm = (settings.get("agent_settings") or {}).get("llm") or {}
+misc = settings.get("misc_settings") or {}
+if active_llm.get("model") != MODEL or active_llm.get("base_url") != BASE_URL:
+    sys.exit(f"ERROR: active LLM mismatch: model={active_llm.get('model')!r} base_url={active_llm.get('base_url')!r}")
+if settings.get("active_profile") != PROFILE_NAME:
+    sys.exit(f"ERROR: active_profile={settings.get('active_profile')!r}")
+if settings.get("active_agent_profile_id") != agent_profile_id:
+    sys.exit(f"ERROR: active_agent_profile_id={settings.get('active_agent_profile_id')!r}")
+if (misc.get("telemetry") or {}).get("consent") != "denied":
+    sys.exit("ERROR: telemetry.consent was not persisted as denied")
+if (misc.get("app_preferences") or {}).get("user_consents_to_analytics") is not False:
+    sys.exit("ERROR: user_consents_to_analytics was not persisted as false")
+
+diag = api("POST", f"/api/agent-profiles/{agent_name}/materialize", {})
+if not (diag.get("valid") and diag.get("llm_profile_resolved") and diag.get("llm_api_key_set")):
+    print(json.dumps(diag, indent=2), file=sys.stderr)
+    sys.exit("ERROR: agent profile is still not launchable")
+
+print(f"OK: {PROFILE_NAME} -> {MODEL} @ {BASE_URL}")
+print(f"OK: agent profile {agent_name} materializes validly")
+print("OK: telemetry consent denied")
+print(f"OK: automation telemetry consent: {automation_consent}")
+PY
+}
+
+function performUpdateOpenHands()
+{
+  perform_stack_name=openhands
+  prepPerformUpdate
+  if [ $? -ne 0 ]; then return 1; fi
+  # The current version is included as a placeholder for when the next version arrives.
+  case "$perform_stack_ver" in
+    1)
+      newVer=v1
+      curImageList=ghcr.io/openhands/agent-canvas:1.57.0
+      image_update_map[0]="ghcr.io/openhands/agent-canvas:1.57.0,ghcr.io/openhands/agent-canvas:1.57.0"
     ;;
     *)
       is_upgrade_error=true
@@ -140416,7 +141894,7 @@ EOFMT
 TZ=\${PORTAINER_TZ}
 LOGIN=$DBGATE_ADMIN_USERNAME
 PASSWORD=$DBGATE_ADMIN_PASSWORD
-CONNECTIONS=ActivePieces,Adminer,Automatisch,Budibase,Calcom,Discourse,Dolibarr,EasyAppointments,EspoCRM,Firefly,FrappeHR,FreshRSS,Ghost,Gitea,Gitlab,Guacamole,HomeAssistant,Huginn,Immich,Invidious,InvoiceNinja,InvoiceShelf,Kanboard,Keila,KillBill,KillBillAPI,Langfuse,Linkwarden,Mastodon,Matomo,Matrix,Mealie,MeshCentral,Metabase,MindsDB,MintHCM,n8n,Nextcloud,Odoo,Ombi,OpenProject,Paperless,Pastefy,PeerTube,Penpot,PhotoPrism,Piped,Pixelfed,Rallly,Revolt,Shlink,SpeedtestTrackerLocal,SpeedtestTrackerVPN,StandardNotes,Twenty,Vaultwarden,Wallabag,Wekan,Wikijs,WordPress,Yamtrack,Zammad,Zulip,Taiga,OpenSign,DocuSeal,ControlR,Akaunting,Axelor,Langflow,Firecrawl,LibreChat,OpenWebUI,Khoj,LobeChat,RAGFlow,Dify,MindsDB,WaterCrawl,Flowise,NocoDB,Ente,Morphic,DocsGPT,Memos,Speakr,Monica,AFFiNE,Joplin,Superset,LiteLLM,Langfuse,Skyvern,Wger,WorkoutCool,SuiteCRM,HedgeDoc,BasicMemory,Cognee,LightRAG,mdCollab,SecretSanta,CalDiy,Kimai,Chatwoot,Umami,DeerFlow,UnoPim
+CONNECTIONS=ActivePieces,Adminer,Automatisch,Budibase,Calcom,Discourse,Dolibarr,EasyAppointments,EspoCRM,Firefly,FrappeHR,FreshRSS,Ghost,Gitea,Gitlab,Guacamole,HomeAssistant,Huginn,Immich,Invidious,InvoiceNinja,InvoiceShelf,Kanboard,Keila,KillBill,KillBillAPI,Langfuse,Linkwarden,Mastodon,Matomo,Matrix,Mealie,MeshCentral,Metabase,MindsDB,MintHCM,n8n,Nextcloud,Odoo,Ombi,OpenProject,Paperless,Pastefy,PeerTube,Penpot,PhotoPrism,Piped,Pixelfed,Rallly,Revolt,Shlink,SpeedtestTrackerLocal,SpeedtestTrackerVPN,StandardNotes,Twenty,Vaultwarden,Wallabag,Wekan,Wikijs,WordPress,Yamtrack,Zammad,Zulip,Taiga,OpenSign,DocuSeal,ControlR,Akaunting,Axelor,Langflow,Firecrawl,LibreChat,OpenWebUI,Khoj,LobeChat,RAGFlow,Dify,MindsDB,WaterCrawl,Flowise,NocoDB,Ente,Morphic,DocsGPT,Memos,Speakr,Monica,AFFiNE,Joplin,Superset,LiteLLM,Langfuse,Skyvern,Wger,WorkoutCool,SuiteCRM,HedgeDoc,BasicMemory,Cognee,LightRAG,mdCollab,SecretSanta,CalDiy,Kimai,Chatwoot,Umami,DeerFlow,UnoPim,Mautic
 LABEL_ActivePieces=ActivePieces
 ENGINE_ActivePieces=postgres@dbgate-plugin-postgres
 SERVER_ActivePieces=activepieces-db
@@ -141159,6 +142637,13 @@ DATABASE_UnoPim=UNOPIM_DATABASE_NAME
 USER_UnoPim=UNOPIM_DATABASE_USER
 PASSWORD_UnoPim=UNOPIM_DATABASE_USER_PASSWORD
 PORT_UnoPim=5432
+LABEL_Mautic=Mautic
+ENGINE_Mautic=mysql@dbgate-plugin-mysql
+SERVER_Mautic=mautic-db
+DATABASE_Mautic=MAUTIC_DATABASE_NAME
+USER_Mautic=MAUTIC_DATABASE_USER
+PASSWORD_Mautic=MAUTIC_DATABASE_USER_PASSWORD
+PORT_Mautic=3306
 EOFMT
 #DBGATE_OUTPUT_CONFIG_ENV_END
 }
@@ -142131,6 +143616,14 @@ SQLPAD_CONNECTIONS__unopim__username=$UNOPIM_DATABASE_USER
 SQLPAD_CONNECTIONS__unopim__password=$UNOPIM_DATABASE_USER_PASSWORD
 SQLPAD_CONNECTIONS__unopim__multiStatementTransactionEnabled='false'
 SQLPAD_CONNECTIONS__unopim__idleTimeoutSeconds=900
+SQLPAD_CONNECTIONS__mautic__name=Mautic
+SQLPAD_CONNECTIONS__mautic__driver=mysql
+SQLPAD_CONNECTIONS__mautic__host=mautic-db
+SQLPAD_CONNECTIONS__mautic__database=$MAUTIC_DATABASE_NAME
+SQLPAD_CONNECTIONS__mautic__username=$MAUTIC_DATABASE_USER
+SQLPAD_CONNECTIONS__mautic__password=$MAUTIC_DATABASE_USER_PASSWORD
+SQLPAD_CONNECTIONS__mautic__multiStatementTransactionEnabled='false'
+SQLPAD_CONNECTIONS__mautic__idleTimeoutSeconds=900
 EOFSP
 #SQLPAD_OUTPUT_CONFIG_ENV_END
 }
